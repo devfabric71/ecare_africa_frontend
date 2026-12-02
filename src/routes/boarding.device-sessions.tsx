@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Clock3, Plus, Save, Sparkles, Trash2, Edit2, X, AlertTriangle,
@@ -106,6 +106,169 @@ const createEveningSession = (): SessionFormState => ({
   ],
   send_sms: true, allow_excuses: false, auto_approve: true, notification_template_id: "",
 });
+
+// ── Time format helpers ────────────────────────────────────────────────────
+// The DB and API always use 24-hour "HH:MM" strings (e.g. "07:30", "23:00").
+// Extended 48-hr values cover next-day times (e.g. "25:30" = 1:30 AM next day).
+// The UI converts to/from 12-hr AM/PM when that mode is selected.
+
+function to12hr(value: string): { h: string; m: string; period: "AM" | "PM" } {
+  const [hStr, mStr] = value.split(":");
+  let h = parseInt(hStr ?? "0", 10);
+  const m = mStr ?? "00";
+  // Extended hours (24–47) always display as next-day AM/PM
+  const period: "AM" | "PM" = h % 24 >= 12 ? "PM" : "AM";
+  h = h % 12 === 0 ? 12 : h % 12;
+  return { h: String(h).padStart(2, "0"), m, period };
+}
+
+function from12hr(h: string, m: string, period: "AM" | "PM", extended: boolean): string {
+  let hNum = parseInt(h, 10);
+  if (period === "AM") { if (hNum === 12) hNum = 0; }
+  else { if (hNum !== 12) hNum += 12; }
+  if (extended && hNum < 12) hNum += 24; // push into next-day range
+  return `${String(hNum).padStart(2, "0")}:${m}`;
+}
+
+function validateTime(value: string): boolean {
+  if (!value) return false;
+  const [hStr, mStr] = value.split(":");
+  const h = parseInt(hStr, 10);
+  const m = parseInt(mStr, 10);
+  return !isNaN(h) && !isNaN(m) && h >= 0 && h <= 47 && m >= 0 && m <= 59;
+}
+
+type TimeFormat = "24" | "12";
+
+function TimeInput({
+  value,
+  onChange,
+  label,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+}) {
+  const [fmt, setFmt] = useState<TimeFormat>("24");
+  const isExtended = (() => { const h = parseInt(value.split(":")[0] ?? "0", 10); return h >= 24; })();
+
+  // 24-hr input (supports 00:00 – 47:59)
+  const handle24Change = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value; // "HH:MM" from browser or typed
+    // Allow extended hours: browser clamps at 23, so we handle typed values too
+    onChange(raw);
+  };
+
+  // 12-hr state derived from value
+  const { h: h12, m: m12, period } = to12hr(value || "00:00");
+  const [localH, setLocalH] = useState(h12);
+  const [localM, setLocalM] = useState(m12);
+  const [localPeriod, setLocalPeriod] = useState<"AM" | "PM">(period);
+  const prevValue = useRef(value);
+  // Keep local 12hr state in sync when parent value changes externally
+  if (prevValue.current !== value) {
+    prevValue.current = value;
+    const { h, m, period: p } = to12hr(value || "00:00");
+    if (h !== localH) setLocalH(h);
+    if (m !== localM) setLocalM(m);
+    if (p !== localPeriod) setLocalPeriod(p);
+  }
+
+  const commit12 = (h: string, m: string, p: "AM" | "PM") => {
+    const hNum = parseInt(h, 10);
+    const mNum = parseInt(m, 10);
+    if (!isNaN(hNum) && hNum >= 1 && hNum <= 12 && !isNaN(mNum) && mNum >= 0 && mNum <= 59) {
+      onChange(from12hr(h, m, p, isExtended));
+    }
+  };
+
+  const hours12 = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0"));
+  const minutes = ["00", "05", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55"];
+
+  return (
+    <label className="text-sm">
+      <div className="mb-1 flex items-center justify-between gap-1">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</span>
+        <div className="flex items-center rounded-md border border-border text-[10px] font-semibold overflow-hidden">
+          <button type="button" onClick={() => setFmt("12")}
+            className={cn("px-1.5 py-0.5 transition-colors", fmt === "12" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted")}>
+            12h
+          </button>
+          <button type="button" onClick={() => setFmt("24")}
+            className={cn("px-1.5 py-0.5 transition-colors border-l border-border", fmt === "24" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted")}>
+            24h
+          </button>
+        </div>
+      </div>
+
+      {fmt === "24" ? (
+        <div className="flex items-center gap-1">
+          <input
+            type="time"
+            value={value.length === 5 && parseInt(value.split(":")[0]!) <= 23 ? value : ""}
+            onChange={handle24Change}
+            className="h-10 flex-1 rounded-lg border border-border bg-background px-3 text-sm"
+          />
+          {/* Extended hour input for 24–47 range */}
+          <div className="flex flex-col gap-0.5">
+            <span className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground leading-none">+24h</span>
+            <input
+              type="number" min={0} max={23}
+              placeholder="—"
+              value={isExtended ? parseInt(value.split(":")[0]!, 10) - 24 : ""}
+              onChange={e => {
+                const extra = parseInt(e.target.value, 10);
+                if (!isNaN(extra) && extra >= 0 && extra <= 23) {
+                  const m = value.split(":")[1] ?? "00";
+                  onChange(`${String(extra + 24).padStart(2, "0")}:${m}`);
+                } else if (e.target.value === "") {
+                  // revert to same time without extension
+                  const m = value.split(":")[1] ?? "00";
+                  const h = parseInt(value.split(":")[0]!, 10) % 24;
+                  onChange(`${String(h).padStart(2, "0")}:${m}`);
+                }
+              }}
+              className="h-10 w-14 rounded-lg border border-border bg-background px-2 text-sm"
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="flex h-10 items-center gap-1 rounded-lg border border-border bg-background px-2">
+          {/* Hour */}
+          <select value={localH} onChange={e => { setLocalH(e.target.value); commit12(e.target.value, localM, localPeriod); }}
+            className="h-full border-none bg-transparent text-sm focus:outline-none">
+            {hours12.map(h => <option key={h} value={h}>{h}</option>)}
+          </select>
+          <span className="text-muted-foreground">:</span>
+          {/* Minute */}
+          <select value={localM} onChange={e => { setLocalM(e.target.value); commit12(localH, e.target.value, localPeriod); }}
+            className="h-full border-none bg-transparent text-sm focus:outline-none">
+            {minutes.map(m => <option key={m} value={m}>{m}</option>)}
+          </select>
+          {/* AM/PM */}
+          <div className="ml-1 flex items-center rounded-md border border-border text-[11px] font-bold overflow-hidden">
+            {(["AM", "PM"] as const).map(p => (
+              <button key={p} type="button"
+                onClick={() => { setLocalPeriod(p); commit12(localH, localM, p); }}
+                className={cn("px-1.5 py-0.5 transition-colors", localPeriod === p ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted", p === "PM" ? "border-l border-border" : "")}>
+                {p}
+              </button>
+            ))}
+          </div>
+          {/* Extended (next-day) toggle */}
+          <button type="button" title="Next day (+24h)"
+            onClick={() => { const h = parseInt(value.split(":")[0]!, 10); const m = value.split(":")[1] ?? "00"; onChange(`${String(isExtended ? h - 24 : h + 24).padStart(2, "0")}:${m}`); }}
+            className={cn("ml-auto text-[9px] font-semibold rounded px-1 py-0.5 border", isExtended ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:bg-muted")}>
+            +1d
+          </button>
+        </div>
+      )}
+      {isExtended && (
+        <p className="mt-0.5 text-[10px] text-primary font-medium">Next day ({parseInt(value.split(":")[0]!, 10) - 24}:{value.split(":")[1]})</p>
+      )}
+    </label>
+  );
+}
 
 function DeviceSessionsPage() {
   const [devices, setDevices] = useState<Device[]>([]);
@@ -791,14 +954,16 @@ function DeviceSessionsPage() {
                           <input value={w.label ?? ""} onChange={e => updateWindow(i, "label", e.target.value)} placeholder="Present / Late…"
                             className="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm" />
                         </label>
-                        <label className="text-sm">
-                          <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Start time</span>
-                          <input type="time" value={w.start_time} onChange={e => updateWindow(i, "start_time", e.target.value)} className="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm" />
-                        </label>
-                        <label className="text-sm">
-                          <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">End time</span>
-                          <input type="time" value={w.end_time} onChange={e => updateWindow(i, "end_time", e.target.value)} className="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm" />
-                        </label>
+                        <TimeInput
+                          label="Start time"
+                          value={w.start_time}
+                          onChange={v => updateWindow(i, "start_time", v)}
+                        />
+                        <TimeInput
+                          label="End time"
+                          value={w.end_time}
+                          onChange={v => updateWindow(i, "end_time", v)}
+                        />
                       </div>
                     </div>
                   ))}
