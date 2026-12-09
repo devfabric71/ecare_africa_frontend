@@ -705,20 +705,33 @@ function TallyCard({
 
 function DeviceAttendanceSection({ overview }: { overview: AttendanceOverview | null }) {
   const d = overview?.device;
-  const total = d?.total;
-  const expected = total?.expected ?? 0;
+  const scans = d?.scans;
   return (
     <section className="mt-8">
       <SectionHeader
         title="Device Attendance"
         subtitle="Biometric / card taps – day scholars at the school gates, boarders at their dormitories"
       />
-      <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Total Present" value={total?.present ?? 0} icon={<CheckCircle2 className="h-5 w-5" />} trend={`${percentOf(total?.present ?? 0, expected)} of ${expected} expected`} tone="success" />
-        <StatCard label="Came On Time" value={total?.onTime ?? 0} icon={<Clock className="h-5 w-5" />} trend={`${percentOf(total?.onTime ?? 0, expected)} of expected`} tone="primary" />
-        <StatCard label="Came Late" value={total?.late ?? 0} icon={<Clock className="h-5 w-5" />} trend={`${percentOf(total?.late ?? 0, expected)} of expected`} tone="warning" />
-        <StatCard label="Total Absent" value={total?.absent ?? 0} icon={<XCircle className="h-5 w-5" />} trend={`${percentOf(total?.absent ?? 0, expected)} of expected`} tone="destructive" />
+      {/* Same figures as Attendance → Device Attendance for today (all sessions). */}
+      <div className="grid gap-4 grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+        <StatCard label="Total Scans" value={scans?.scans ?? 0} icon={<Users className="h-5 w-5" />} trend="Device scans today" tone="primary" />
+        <StatCard label="Unique Students" value={scans?.uniqueStudents ?? 0} icon={<Users className="h-5 w-5" />} trend="Students who scanned" tone="primary" />
+        <StatCard label="Present" value={scans?.present ?? 0} icon={<CheckCircle2 className="h-5 w-5" />} trend="Scans on time" tone="success" />
+        <StatCard label="Late" value={scans?.late ?? 0} icon={<Clock className="h-5 w-5" />} trend="Late arrival scans" tone="warning" />
+        <StatCard label="Absent" value={scans?.absent ?? 0} icon={<XCircle className="h-5 w-5" />} trend="Scans marked absent" tone="destructive" />
       </div>
+      {scans && scans.bySession.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2 text-xs">
+          {scans.bySession.map((session) => (
+            <span key={session.session} className="rounded-full border border-border bg-card px-3 py-1">
+              <b>{session.session}</b>: {session.scans} scans · {session.uniqueStudents} students ·{" "}
+              <span className="text-success">{session.present} present</span> ·{" "}
+              <span className="text-amber-700">{session.late} late</span>
+              {session.absent > 0 && <> · <span className="text-destructive">{session.absent} absent</span></>}
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="grid gap-4 grid-cols-1 xl:grid-cols-2 mt-4">
         <div className="rounded-xl border border-border bg-muted/30 p-4">
