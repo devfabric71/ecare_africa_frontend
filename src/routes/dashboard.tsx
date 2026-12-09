@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Users,
@@ -12,6 +12,10 @@ import {
   ClipboardCheck,
   ClipboardX,
   Moon,
+  Sun,
+  DoorOpen,
+  LogOut,
+  CalendarOff,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -27,8 +31,16 @@ import { apiRequest } from "@/lib/api";
 import { deviceApi } from "@/lib/deviceApi";
 import { isDeviceOnline } from "@/components/ui-kit/DeviceStatusCards";
 import { localDateInputValue } from "@/lib/dateInput";
-import { fetchDeviceLogs, fetchTodayAttendance } from "@/lib/device-logs-api";
+import { fetchTodayAttendance } from "@/lib/device-logs-api";
 import type { DeviceLog } from "@/lib/device-logs-types";
+import {
+  fetchAttendanceOverview,
+  fetchAttendanceWeekly,
+  type AttendanceOverview,
+  type AttendanceTally,
+  type AttendanceWeekly,
+  type WeeklyBars,
+} from "@/lib/dashboard-api";
 
 export const Route = createFileRoute("/dashboard")({
   component: DashboardPage,
@@ -76,11 +88,6 @@ type SectionRecord = {
   class_id: string;
 };
 
-type StudentCountResponse = {
-  data: unknown[];
-  meta?: { total?: number };
-};
-
 type RecentCheckin = {
   id: string;
   name: string;
@@ -126,84 +133,11 @@ const deviceStatusLabel = (status?: string | null): RecentCheckin["status"] => {
 
 const deviceStudentKey = (log: DeviceLog) => log.studentId || log.studentName;
 
-const fetchAllDeviceLogsForDate = async (date: string) => {
-  const firstPage = await fetchDeviceLogs({ page: 1, limit: 200, startDate: date, endDate: date });
-  const pages = await Promise.all(
-    Array.from({ length: Math.max(0, firstPage.meta.totalPages - 1) }, (_, index) =>
-      fetchDeviceLogs({
-        page: index + 2,
-        limit: 200,
-        startDate: date,
-        endDate: date,
-      })
-    )
-  );
-  return [firstPage.data, ...pages.map((page) => page.data)].flat();
-};
-
-const summarizeDeviceAttendance = (logs: DeviceLog[], totalStudents: number) => {
-  const latestByStudent = new Map<string, DeviceLog>();
-  logs.forEach((log) => {
-    const key = deviceStudentKey(log);
-    if (!key || !latestByStudent.has(key)) latestByStudent.set(key, log);
-  });
-
-  let present = 0;
-  let late = 0;
-  let explicitAbsent = 0;
-  latestByStudent.forEach((log) => {
-    const status = (log.status ?? "").toLowerCase();
-    if (status === "late") late += 1;
-    else if (status === "absent") explicitAbsent += 1;
-    else if (status === "present" || status === "excused" || status === "still at school") present += 1;
-  });
-
-  return {
-    total: totalStudents,
-    present,
-    late,
-    absent: Math.max(explicitAbsent, totalStudents - present - late),
-  };
-};
-
-const isEveningDeviceLog = (log: DeviceLog) => {
-  if (/evening|night/i.test(`${log.sessionName ?? ""} ${log.statusLabel ?? ""}`)) return true;
-
-  const timestamp = new Date(log.timestamp);
-  return !Number.isNaN(timestamp.getTime()) && timestamp.getHours() >= 15;
-};
-
 const formatTime = (value?: string | null) => {
   if (!value) return "--";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "--";
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-};
-
-const formatDayLabel = (value: string) =>
-  new Date(`${value}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" });
-
-const formatDateKey = (value: Date) => {
-  const month = String(value.getMonth() + 1).padStart(2, "0");
-  const day = String(value.getDate()).padStart(2, "0");
-  return `${value.getFullYear()}-${month}-${day}`;
-};
-
-const isSchoolDayDate = (value: string) => {
-  const day = new Date(`${value}T12:00:00`).getDay();
-  return day >= 1 && day <= 5;
-};
-
-const getCurrentSchoolWeekDates = (value: string) => {
-  const base = new Date(`${value}T12:00:00`);
-  const mondayOffset = base.getDay() === 0 ? -6 : 1 - base.getDay();
-  base.setDate(base.getDate() + mondayOffset);
-
-  return Array.from({ length: 5 }, (_, index) => {
-    const date = new Date(base);
-    date.setDate(base.getDate() + index);
-    return formatDateKey(date);
-  });
 };
 
 const classLabelForSection = (
@@ -240,16 +174,14 @@ function DashboardPage() {
   // Background refresh — does NOT show skeleton, no page jump
   const refreshingRef = useRef(false);
   const mountedRef = useRef(true);
-  const [counts, setCounts] = useState({ total: 0, present: 0, eveningPresent: 0, absent: 0, late: 0 });
-  const [classAttendance, setClassAttendance] = useState({ teachers: 0, present: 0, absent: 0 });
-  const [weekAttendance, setWeekAttendance] = useState<
-    Array<{ day: string; Present: number; Absent: number; Late: number }>
-  >([]);
+  // Class (teacher) and device attendance are aggregated server-side; weekends
+  // and holidays are not study days, so nobody is reported absent on them.
+  const [overview, setOverview] = useState<AttendanceOverview | null>(null);
+  const [weekly, setWeekly] = useState<AttendanceWeekly | null>(null);
   const [classPie, setClassPie] = useState<Array<{ name: string; value: number }>>([]);
   const [recentCheckins, setRecentCheckins] = useState<RecentCheckin[]>([]);
   const [absenceAlerts, setAbsenceAlerts] = useState<AbsenceAlert[]>([]);
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
-  const pct = (n: number) => (counts.total ? ((n / counts.total) * 100).toFixed(0) : "0");
 
   const activeDevices = devices.filter(isDeviceOnline);
   const offlineDevices = devices.filter((device) => !isDeviceOnline(device));
@@ -272,11 +204,9 @@ function DashboardPage() {
       setLoading(true);
       try {
         const today = localDateInputValue();
-        const [studentMeta, todayDeviceLogs, classes, sections, sessions, records, deviceListRaw, liveStatuses] = await Promise.all([
-          apiRequest<StudentCountResponse>("/students?limit=1", {
-            auth: "school",
-            returnMeta: true
-          }).catch(() => ({ data: [], meta: { total: 0 } })),
+        const [overviewData, weeklyData, todayDeviceLogs, classes, sections, sessions, records, deviceListRaw, liveStatuses] = await Promise.all([
+          fetchAttendanceOverview().catch(() => null),
+          fetchAttendanceWeekly().catch(() => null),
           fetchTodayAttendance().catch(() => ({ data: [] as DeviceLog[] })),
           apiRequest<ClassRecord[]>("/classes?limit=200", { auth: "school" }).catch(() => []),
           apiRequest<SectionRecord[]>("/sections?limit=200", { auth: "school" }).catch(() => []),
@@ -311,8 +241,12 @@ function DashboardPage() {
         if (!active) return;
 
         setDevices(Array.isArray(deviceList) ? deviceList : []);
+        setOverview(overviewData);
+        setWeekly(weeklyData);
 
-        const isSchoolDay = isSchoolDayDate(today);
+        // Fall back to Mon–Fri when the overview request failed.
+        const weekday = new Date(`${today}T12:00:00`).getDay();
+        const isSchoolDay = overviewData ? overviewData.isStudyDay : weekday >= 1 && weekday <= 5;
         const todayDeviceLogData = isSchoolDay ? todayDeviceLogs.data : [];
 
         const classMap = new Map(classes.map((item) => [item.id, item]));
@@ -325,72 +259,7 @@ function DashboardPage() {
           ? records.filter((record) => classSessionIds.has(record.session_id))
           : [];
         const schoolDaySessions = isSchoolDay ? classSessions : [];
-        const teacherIds = new Set(
-          schoolDaySessions.map((session) => session.teacher_id).filter((teacherId): teacherId is string => Boolean(teacherId))
-        );
-        setClassAttendance({
-          teachers: teacherIds.size,
-          present: classRecords.filter((record) => record.status === "present").length,
-          absent: classRecords.filter((record) => record.status === "absent").length,
-        });
-
         const sessionMap = new Map(classSessions.map((item) => [item.id, item.section_id]));
-
-        const totalStudents = studentMeta.meta?.total || records.length;
-        const eveningDeviceLogs = todayDeviceLogData.filter(isEveningDeviceLog);
-        const eveningSummary = summarizeDeviceAttendance(eveningDeviceLogs, totalStudents);
-
-        // Fetch gate_logs-backed accurate present count (deduplicated at DB level)
-        // This is the authoritative source — gate_logs uses ON CONFLICT DO NOTHING
-        // so retried SSE events never inflate the count.
-        const gateStats = await apiRequest<{ gatePresent?: number; uniqueStudents?: number }>(
-          "/attendance/records/device-logs/stats",
-          { auth: "school" }
-        ).catch(() => null);
-
-        const deviceSummary = summarizeDeviceAttendance(todayDeviceLogData, totalStudents);
-        // Prefer gate_logs count (accurate dedup) over in-memory count from attendance_logs
-        const presentCount = gateStats?.gatePresent ?? deviceSummary.present;
-
-        setCounts(
-          isSchoolDay
-            ? {
-                total: totalStudents,
-                present: presentCount,
-                eveningPresent: eveningSummary.present,
-                absent: Math.max(0, totalStudents - presentCount - deviceSummary.late),
-                late: deviceSummary.late,
-              }
-            : { total: totalStudents, present: 0, eveningPresent: 0, absent: 0, late: 0 }
-        );
-
-        const weekDates = getCurrentSchoolWeekDates(today);
-        const weekDeviceLogs = await Promise.all(
-          weekDates.map((date) =>
-            date > today
-              ? Promise.resolve([] as DeviceLog[])
-              : date === today
-                ? Promise.resolve(todayDeviceLogData)
-                : fetchAllDeviceLogsForDate(date).catch(() => [])
-          )
-        );
-
-        if (!active) return;
-
-        setWeekAttendance(
-          weekDates.map((date, idx) => {
-            if (date > today) {
-              return { day: formatDayLabel(date), Present: 0, Absent: 0, Late: 0 };
-            }
-            const daySummary = summarizeDeviceAttendance(weekDeviceLogs[idx], totalStudents);
-            return {
-              day: formatDayLabel(date),
-              Present: daySummary.present,
-              Absent: daySummary.absent,
-              Late: daySummary.late
-            };
-          })
-        );
 
         // Device logs include the class/section captured at scan time. Count each
         // student once so repeated scans do not inflate the class breakdown.
@@ -505,11 +374,10 @@ function DashboardPage() {
       if (refreshingRef.current || !mountedRef.current) return;
       refreshingRef.current = true;
       try {
-        const [liveStatuses, gateStats, todayDeviceLogs] = await Promise.all([
+        const [liveStatuses, overviewData, weeklyData, todayDeviceLogs] = await Promise.all([
           deviceApi.getLiveStatuses().catch(() => null),
-          apiRequest<{ gatePresent?: number }>("/attendance/records/device-logs/stats", {
-            auth: "school"
-          }).catch(() => null),
+          fetchAttendanceOverview().catch(() => null),
+          fetchAttendanceWeekly().catch(() => null),
           fetchTodayAttendance().catch(() => null),
         ]);
         if (!mountedRef.current) return;
@@ -532,17 +400,12 @@ function DashboardPage() {
             };
           }));
         }
-        // Update present count silently
-        if (gateStats?.gatePresent !== undefined) {
-          setCounts(prev => ({
-            ...prev,
-            present: gateStats.gatePresent!,
-            absent: Math.max(0, prev.total - gateStats.gatePresent! - prev.late),
-          }));
-        }
+        // Update attendance figures silently
+        if (overviewData) setOverview(overviewData);
+        if (weeklyData) setWeekly(weeklyData);
         // Update recent check-ins silently
         if (todayDeviceLogs?.data) {
-          const todayData = isSchoolDayDate(localDateInputValue()) ? todayDeviceLogs.data : [];
+          const todayData = overviewData && !overviewData.isStudyDay ? [] : todayDeviceLogs.data;
           setRecentCheckins(
             todayData.slice(0, 6).map((log) => ({
               id: log.id,
@@ -582,40 +445,28 @@ function DashboardPage() {
         <DashboardSkeleton />
       ) : (
         <>
-          <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="Total Students" value={counts.total} icon={<Users className="h-5 w-5" />} trend="Active school roster" tone="primary" />
-            <StatCard label="Present Today" value={counts.present} icon={<CheckCircle2 className="h-5 w-5" />} trend={`${pct(counts.present)}% of total`} tone="success" />
-            <StatCard label="Absent Today" value={counts.absent} icon={<XCircle className="h-5 w-5" />} trend={`${pct(counts.absent)}% of total`} tone="destructive" />
-            <StatCard label="Late Arrivals" value={counts.late} icon={<Clock className="h-5 w-5" />} trend={`${pct(counts.late)}% of total`} tone="warning" />
-            <StatCard label="School Entry" value={counts.present} icon={<CheckCircle2 className="h-5 w-5" />} trend="Unique students with entry scans" tone="success" />
-            <StatCard label="Evening Attendance" value={counts.eveningPresent} icon={<Moon className="h-5 w-5" />} trend="Unique students with evening scans" tone="primary" />
-            <StatCard label="Teachers Taking Attendance" value={classAttendance.teachers} icon={<GraduationCap className="h-5 w-5" />} trend="Class attendance today" tone="primary" />
-            <StatCard label="Class Present Attendance" value={classAttendance.present} icon={<ClipboardCheck className="h-5 w-5" />} trend="Student records marked present" tone="success" />
-            <StatCard label="Class Absent Attendance" value={classAttendance.absent} icon={<ClipboardX className="h-5 w-5" />} trend="Student records marked absent" tone="destructive" />
+          {overview && !overview.isStudyDay && <NonStudyDayBanner overview={overview} />}
+
+          <ClassAttendanceSection overview={overview} />
+
+          <DeviceAttendanceSection overview={overview} />
+
+          <div className="mt-6">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display font-bold text-lg">This Week's Attendance</h3>
+                <p className="text-xs text-muted-foreground mt-1">Study days only – weekends and holidays are not counted</p>
+              </div>
+              <span className="text-xs text-muted-foreground">Mon – Fri</span>
+            </div>
+            <div className="grid gap-4 grid-cols-1 lg:grid-cols-3">
+              <WeeklyAttendanceChart title="Class Attendance (Teachers)" weekly={weekly} pick={(day) => day.class} />
+              <WeeklyAttendanceChart title="Boarding Attendance" subtitle="Morning dormitory roll call" weekly={weekly} pick={(day) => day.boarding} />
+              <WeeklyAttendanceChart title="Day Scholar / Gate Attendance" subtitle="School entry" weekly={weekly} pick={(day) => day.gate} />
+            </div>
           </div>
 
-          <div className="grid gap-4 grid-cols-1 lg:grid-cols-2 mt-6">
-            <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="font-display font-bold text-lg">This Week's Attendance</h3>
-                <span className="text-xs text-muted-foreground">Mon – Fri</span>
-              </div>
-              <div className="h-72">
-                <ResponsiveContainer>
-                  <BarChart data={weekAttendance} barCategoryGap="20%">
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(0 0% 90%)" vertical={false} />
-                    <XAxis dataKey="day" tick={{ fontSize: 12 }} />
-                    <YAxis tick={{ fontSize: 12 }} />
-                    <Tooltip />
-                    <Legend wrapperStyle={{ fontSize: 12 }} />
-                    <Bar dataKey="Present" fill="#545f72" radius={[6,6,0,0]} />
-                    <Bar dataKey="Absent" fill="#EF4444" radius={[6,6,0,0]} />
-                    <Bar dataKey="Late" fill="#F59E0B" radius={[6,6,0,0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
+          <div className="grid gap-4 grid-cols-1 mt-6">
             <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
               <h3 className="font-display font-bold text-lg mb-4">Attendance by Class Today</h3>
               <div className="h-72">
@@ -723,6 +574,209 @@ function DashboardPage() {
         </>
       )}
     </AppLayout>
+  );
+}
+
+// ─── Attendance sections ──────────────────────────────────────────────────────
+
+const percentOf = (value: number, total: number) => (total > 0 ? `${Math.round((value / total) * 100)}%` : "0%");
+
+function SectionHeader({ title, subtitle }: { title: string; subtitle: string }) {
+  return (
+    <div className="mb-4">
+      <h3 className="font-display font-bold text-lg">{title}</h3>
+      <p className="text-xs text-muted-foreground mt-1">{subtitle}</p>
+    </div>
+  );
+}
+
+function NonStudyDayBanner({ overview }: { overview: AttendanceOverview }) {
+  const reason = overview.reason === "holiday" ? `Holiday${overview.holidayName ? `: ${overview.holidayName}` : ""}` : "Weekend";
+  return (
+    <div className="mb-6 flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+      <CalendarOff className="h-5 w-5 shrink-0" />
+      <span>
+        <span className="font-semibold">{reason}</span> – not a study day, so no absences are counted.
+      </span>
+    </div>
+  );
+}
+
+function ClassAttendanceSection({ overview }: { overview: AttendanceOverview | null }) {
+  const c = overview?.class;
+  const total = c?.totalStudents ?? 0;
+  return (
+    <section>
+      <SectionHeader title="Class Attendance" subtitle="Attendance taken by teachers during class today" />
+      <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Total Students" value={total} icon={<Users className="h-5 w-5" />} trend="Active school roster" tone="primary" />
+        <StatCard
+          label="Present in Class"
+          value={c?.present ?? 0}
+          icon={<ClipboardCheck className="h-5 w-5" />}
+          trend={`${percentOf(c?.present ?? 0, total)} of students${c?.late ? ` • ${c.late} late` : ""}`}
+          tone="success"
+        />
+        <StatCard
+          label="Absent in Class"
+          value={c?.absent ?? 0}
+          icon={<ClipboardX className="h-5 w-5" />}
+          trend={`${c?.notMarked ?? 0} not yet marked`}
+          tone="destructive"
+        />
+        <StatCard
+          label="Teachers Taking Attendance"
+          value={c ? `${c.teachersTakingAttendance} / ${c.totalTeachers}` : 0}
+          icon={<GraduationCap className="h-5 w-5" />}
+          trend="Teachers who marked a class today"
+          tone="primary"
+        />
+      </div>
+    </section>
+  );
+}
+
+function TallyCard({
+  title,
+  icon,
+  tally,
+  presentLabel = "On time",
+  absentLabel = "Absent",
+  hideLate,
+}: {
+  title: string;
+  icon: ReactNode;
+  tally: AttendanceTally | undefined;
+  presentLabel?: string;
+  absentLabel?: string;
+  hideLate?: boolean;
+}) {
+  const t = tally ?? { expected: 0, present: 0, onTime: 0, late: 0, absent: 0 };
+  const rows = [
+    { label: presentLabel, value: hideLate ? t.present : t.onTime, className: "bg-success/15 text-success" },
+    ...(hideLate ? [] : [{ label: "Late", value: t.late, className: "bg-amber-100 text-amber-700" }]),
+    { label: absentLabel, value: t.absent, className: "bg-destructive/15 text-destructive" },
+  ];
+  return (
+    <div className="rounded-xl border border-border bg-card p-4 shadow-sm min-w-0">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground truncate">{title}</p>
+          <p className="font-display font-bold text-2xl mt-1">
+            {t.present}
+            <span className="text-sm font-medium text-muted-foreground"> / {t.expected}</span>
+          </p>
+        </div>
+        <div className="grid shrink-0 place-items-center rounded-lg h-10 w-10 bg-primary/10 text-primary">{icon}</div>
+      </div>
+      <div className={`mt-3 grid gap-2 ${rows.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+        {rows.map((row) => (
+          <div key={row.label} className={`rounded-lg px-2 py-1.5 text-center ${row.className}`}>
+            <p className="text-[10px] font-semibold uppercase tracking-wide">{row.label}</p>
+            <p className="text-base font-bold">{row.value}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function DeviceAttendanceSection({ overview }: { overview: AttendanceOverview | null }) {
+  const d = overview?.device;
+  const total = d?.total;
+  const expected = total?.expected ?? 0;
+  return (
+    <section className="mt-8">
+      <SectionHeader
+        title="Device Attendance"
+        subtitle="Biometric / card taps – day scholars at the school gates, boarders at their dormitories"
+      />
+      <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Total Present" value={total?.present ?? 0} icon={<CheckCircle2 className="h-5 w-5" />} trend={`${percentOf(total?.present ?? 0, expected)} of ${expected} expected`} tone="success" />
+        <StatCard label="Came On Time" value={total?.onTime ?? 0} icon={<Clock className="h-5 w-5" />} trend={`${percentOf(total?.onTime ?? 0, expected)} of expected`} tone="primary" />
+        <StatCard label="Came Late" value={total?.late ?? 0} icon={<Clock className="h-5 w-5" />} trend={`${percentOf(total?.late ?? 0, expected)} of expected`} tone="warning" />
+        <StatCard label="Total Absent" value={total?.absent ?? 0} icon={<XCircle className="h-5 w-5" />} trend={`${percentOf(total?.absent ?? 0, expected)} of expected`} tone="destructive" />
+      </div>
+
+      <div className="grid gap-4 grid-cols-1 xl:grid-cols-2 mt-4">
+        <div className="rounded-xl border border-border bg-muted/30 p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h4 className="font-display font-semibold">Day Scholars</h4>
+            <span className="text-xs text-muted-foreground">All school gates combined</span>
+          </div>
+          <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
+            <TallyCard title="School Entry (Morning)" icon={<DoorOpen className="h-5 w-5" />} tally={d?.dayScholar.schoolEntry} />
+            <TallyCard
+              title="Evening (Going Home)"
+              icon={<LogOut className="h-5 w-5" />}
+              tally={d?.dayScholar.evening}
+              presentLabel="Tapped out"
+              absentLabel="Not tapped"
+              hideLate
+            />
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-border bg-muted/30 p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h4 className="font-display font-semibold">Boarding</h4>
+            <span className="text-xs text-muted-foreground">Girls' and boys' dormitory devices</span>
+          </div>
+          <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
+            <TallyCard title="Girls – Morning" icon={<Sun className="h-5 w-5" />} tally={d?.boarding.girls.morning} />
+            <TallyCard title="Boys – Morning" icon={<Sun className="h-5 w-5" />} tally={d?.boarding.boys.morning} />
+            <TallyCard title="Girls – Evening" icon={<Moon className="h-5 w-5" />} tally={d?.boarding.girls.evening} />
+            <TallyCard title="Boys – Evening" icon={<Moon className="h-5 w-5" />} tally={d?.boarding.boys.evening} />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function WeeklyAttendanceChart({
+  title,
+  subtitle,
+  weekly,
+  pick,
+}: {
+  title: string;
+  subtitle?: string;
+  weekly: AttendanceWeekly | null;
+  pick: (day: AttendanceWeekly["days"][number]) => WeeklyBars | null;
+}) {
+  const data = (weekly?.days ?? []).map((day) => {
+    const bars = pick(day);
+    const note = !day.isStudyDay ? (day.reason === "holiday" ? "Holiday" : "No school") : null;
+    return {
+      day: note ? `${day.label} (${note})` : day.label,
+      Present: bars?.present,
+      Late: bars?.late,
+      Absent: bars?.absent,
+    };
+  });
+
+  return (
+    <div className="rounded-xl border border-border bg-card p-5 shadow-sm min-w-0">
+      <div className="mb-3">
+        <h4 className="font-display font-bold">{title}</h4>
+        {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
+      </div>
+      <div className="h-64">
+        <ResponsiveContainer>
+          <BarChart data={data} barCategoryGap="25%">
+            <CartesianGrid strokeDasharray="3 3" stroke="hsl(0 0% 90%)" vertical={false} />
+            <XAxis dataKey="day" tick={{ fontSize: 11 }} interval={0} />
+            <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
+            <Tooltip />
+            <Legend wrapperStyle={{ fontSize: 12 }} />
+            <Bar dataKey="Present" stackId="attendance" fill="#545f72" />
+            <Bar dataKey="Late" stackId="attendance" fill="#F59E0B" />
+            <Bar dataKey="Absent" stackId="attendance" fill="#EF4444" radius={[6, 6, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
   );
 }
 
