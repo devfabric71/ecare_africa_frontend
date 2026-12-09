@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { Building2, Search, Users } from "lucide-react";
+import { Building2, ChevronLeft, ChevronRight, Search, Users } from "lucide-react";
 import { toast } from "sonner";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { StatCard } from "@/components/ui-kit/StatCard";
@@ -9,6 +9,8 @@ import { apiRequest } from "@/lib/api";
 import { studentIdNumber } from "@/lib/studentIdentity";
 
 export const Route = createFileRoute("/boarding/")({ component: BoardingPage });
+
+const PAGE_SIZE = 15;
 
 type BoardingStudent = {
   id: string;
@@ -52,6 +54,7 @@ function BoardingPage() {
   const [assignments, setAssignments] = useState<DormAssignment[]>([]);
   const [search, setSearch] = useState("");
   const [dormFilter, setDormFilter] = useState("All");
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
     const load = async () => {
@@ -119,6 +122,16 @@ function BoardingPage() {
       return matchesDorm && matchesSearch;
     });
   }, [rows, search, dormFilter]);
+
+  // Start from the first page whenever the filters change.
+  useEffect(() => {
+    setPage(1);
+  }, [search, dormFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageStart = (currentPage - 1) * PAGE_SIZE;
+  const pageRows = filteredRows.slice(pageStart, pageStart + PAGE_SIZE);
 
   const dormitoryCards = useMemo(() => {
     return dormitories.map((dormitory) => {
@@ -253,7 +266,7 @@ function BoardingPage() {
                   </td>
                 </tr>
               ) : (
-                filteredRows.map((row) => (
+                pageRows.map((row) => (
                   <tr key={row.id} className="border-t border-border odd:bg-background even:bg-muted/20">
                     <td className="px-4 py-3 font-medium">{row.studentName}</td>
                     <td className="px-4 py-3">{row.studentNumber}</td>
@@ -270,6 +283,36 @@ function BoardingPage() {
             </tbody>
           </table>
         </div>
+        {!loading && filteredRows.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-sm">
+            <span className="text-muted-foreground">
+              Showing {pageStart + 1}–{pageStart + pageRows.length} of {filteredRows.length} students
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPage(currentPage - 1)}
+                disabled={currentPage <= 1}
+                className="inline-flex h-9 items-center gap-1 rounded-md border border-input bg-background px-3 font-medium hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Previous
+              </button>
+              <span className="px-2 text-muted-foreground">
+                Page {currentPage} of {totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage(currentPage + 1)}
+                disabled={currentPage >= totalPages}
+                className="inline-flex h-9 items-center gap-1 rounded-md border border-input bg-background px-3 font-medium hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </AppLayout>
   );

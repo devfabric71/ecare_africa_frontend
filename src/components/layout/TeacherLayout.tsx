@@ -132,9 +132,6 @@ export function TeacherLayout({ title, subtitle, children }: { title: string; su
               <LogOut className="h-4 w-4" />
             </button>
           </div>
-          <div className="mt-2">
-            <RoleSwitcher compact />
-          </div>
         </div>
       </aside>
 
@@ -146,7 +143,7 @@ export function TeacherLayout({ title, subtitle, children }: { title: string; su
               <h1 className="font-display text-xl md:text-2xl font-bold truncate">{title}</h1>
               {subtitle && <p className="text-xs md:text-sm text-muted-foreground mt-0.5">{subtitle}</p>}
             </div>
-            <div className="hidden md:block"><RoleSwitcher compact /></div>
+            <div className="shrink-0"><RoleSwitcher compact /></div>
             <div className="relative">
               <button
                 type="button"

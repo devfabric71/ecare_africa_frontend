@@ -102,9 +102,9 @@ type AttendanceRow = {
   teacherName: string;
   periodName: string;
   startedAt: string;
-  submittedAt: string;
+  submitted: boolean;
+  submittedAt: string | null;
   timeIn: string;
-  scanMethod: string;
   status: UiStatus;
   sessionId: string;
   sectionId: string;
@@ -520,16 +520,28 @@ function TeacherAttendance() {
     return { session: session ?? ({ id: sessionId } as ApiSession), records: [] as ApiRecord[] };
   };
 
-  const submitManualAttendance = async () => {
+  /**
+   * mode "draft": saves the marks made so far as Not submitted — only this
+   * teacher can see them, parents are not notified.
+   * mode "submit": requires every student marked; makes the attendance visible
+   * to the school admin and DOS and notifies parents.
+   */
+  const submitManualAttendance = async (mode: "draft" | "submit" = "submit") => {
     if (manualSubmitInFlight.current) return;
+    const isDraft = mode === "draft";
 
     if (!manualSectionId) {
       toast.error("Select a class first");
       return;
     }
 
-    if (!manualAllMarked) {
-      toast.error("Mark all students before saving");
+    if (isDraft && !manualStudents.some((student) => manualMarks[student.id])) {
+      toast.error("Mark at least one student before saving a draft");
+      return;
+    }
+
+    if (!isDraft && !manualAllMarked) {
+      toast.error("Mark all students before submitting");
       return;
     }
 
@@ -538,10 +550,12 @@ function TeacherAttendance() {
     try {
       const submitPayload = Array.from(
         new Map(
-          manualStudents.map((student) => [student.id, {
-            student_id: student.id,
-            status: manualMarks[student.id]
-          }])
+          manualStudents
+            .filter((student) => manualMarks[student.id])
+            .map((student) => [student.id, {
+              student_id: student.id,
+              status: manualMarks[student.id]
+            }])
         ).values()
       );
 
@@ -561,7 +575,8 @@ function TeacherAttendance() {
               teacher_id: teacherId,
               ...(manualSubjectId ? { subject_id: manualSubjectId } : {}),
               ...(manualPeriodId ? { period_id: manualPeriodId } : {}),
-              records: submitPayload
+              records: submitPayload,
+              submit: !isDraft
             })
           }
         );
@@ -569,11 +584,15 @@ function TeacherAttendance() {
         // Keep the teacher workflow usable while an older backend instance is
         // still serving traffic. The current endpoint is preferred because it
         // performs find/create + record upserts in one request.
-        if (error?.status !== 404 || error?.code !== "not_found") throw error;
+        if (isDraft || error?.status !== 404 || error?.code !== "not_found") throw error;
         result = await submitManualAttendanceLegacy(submitPayload);
       }
 
       setManualSessionId(result.session.id);
+      if (isDraft) {
+        toast.success("Draft saved. Submit it when you are done so the school can see it.");
+        return;
+      }
       setManualSubmitted(true);
       toast.success("Attendance submitted");
       setSectionFilter(manualSectionId);
@@ -629,9 +648,8 @@ function TeacherAttendance() {
       const startedAt = session?.started_at
         ? formatAttendanceDateTime(session.started_at)
         : "Not recorded";
-      const submittedAt = session?.submitted_at
-        ? formatAttendanceDateTime(session.submitted_at)
-        : "Not submitted";
+      const submitted = Boolean(session?.submitted_at);
+      const submittedAt = session?.submitted_at ? formatAttendanceDateTime(session.submitted_at) : null;
 
       return {
         id: record.id,
@@ -644,15 +662,54 @@ function TeacherAttendance() {
         teacherName,
         periodName,
         startedAt,
+        submitted,
         submittedAt,
         timeIn,
-        scanMethod: record.scan_method ?? "Unknown",
         status,
         sessionId: record.session_id,
         sectionId
       };
     });
   }, [historyRecords, historySessions, studentsById, classMap, sectionMap]);
+
+  const [submittingSessionId, setSubmittingSessionId] = useState<string | null>(null);
+
+  /** Submit a draft session from the history table (all its saved marks). */
+  const submitSessionFromHistory = async (sessionId: string) => {
+    const session = historySessions.find((item) => item.id === sessionId);
+    const records = historyRecords.filter((record) => record.session_id === sessionId);
+    if (!session || records.length === 0) {
+      toast.error("Nothing to submit for this session");
+      return;
+    }
+    setSubmittingSessionId(sessionId);
+    try {
+      await apiRequest("/attendance/records/submit", {
+        method: "POST",
+        auth: "school",
+        body: JSON.stringify({
+          section_id: session.section_id,
+          date: session.session_date.slice(0, 10),
+          teacher_id: session.teacher_id ?? teacherId,
+          ...(session.subject_id ? { subject_id: session.subject_id } : {}),
+          ...(session.period_id ? { period_id: session.period_id } : {}),
+          records: records.map((record) => ({ student_id: record.student_id, status: record.status })),
+          submit: true,
+        }),
+      });
+      toast.success("Attendance submitted");
+      await loadHistoryData(historyStartDate, historyEndDate, sectionFilter || session.section_id);
+    } catch (error: any) {
+      toast.error(error?.message ?? "Failed to submit attendance");
+    } finally {
+      setSubmittingSessionId(null);
+    }
+  };
+
+  const unsubmittedSessionCount = useMemo(
+    () => new Set(historyRows.filter((row) => !row.submitted).map((row) => row.sessionId)).size,
+    [historyRows]
+  );
 
   const historyCounts = useMemo(() => {
     return historyRecords.reduce(
@@ -711,9 +768,8 @@ function TeacherAttendance() {
         "Teacher",
         "Period",
         "Started",
-        "Submitted",
+        "Submission Status",
         "Time In",
-        "Scan Method",
         "Status"
       ];
 
@@ -732,9 +788,8 @@ function TeacherAttendance() {
           row.teacherName,
           row.periodName,
           row.startedAt,
-          row.submittedAt,
+          row.submitted ? `Submitted${row.submittedAt ? ` (${row.submittedAt})` : ""}` : "Not submitted",
           row.timeIn,
-          row.scanMethod,
           row.status
         ]);
       });
@@ -750,9 +805,8 @@ function TeacherAttendance() {
         { width: 24 },
         { width: 14 },
         { width: 20 },
-        { width: 20 },
+        { width: 30 },
         { width: 12 },
-        { width: 14 },
         { width: 12 }
       ];
 
@@ -904,6 +958,12 @@ function TeacherAttendance() {
                 <span>Late: <b className="text-amber-600">{historyCounts.late}</b></span>
               </div>
             </div>
+            {unsubmittedSessionCount > 0 && (
+              <div className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-xs text-amber-800">
+                <b>{unsubmittedSessionCount}</b> attendance {unsubmittedSessionCount === 1 ? "session is" : "sessions are"} not submitted yet.
+                The school admin and Director of Studies cannot see {unsubmittedSessionCount === 1 ? "it" : "them"} until you press <b>Submit</b>.
+              </div>
+            )}
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-muted/40 text-xs uppercase tracking-wider text-muted-foreground">
@@ -917,16 +977,15 @@ function TeacherAttendance() {
                     <th className="text-left px-5 py-3">Teacher</th>
                     <th className="text-left px-5 py-3">Period</th>
                     <th className="text-left px-5 py-3">Started</th>
-                    <th className="text-left px-5 py-3">Submitted</th>
+                    <th className="text-left px-5 py-3">Submission Status</th>
                     <th className="text-left px-5 py-3">Time In</th>
-                    <th className="text-left px-5 py-3">Scan Method</th>
                     <th className="text-left px-5 py-3">Status</th>
                   </tr>
                 </thead>
                 <tbody>
                   {historyLoading && (
                     <tr>
-                      <td colSpan={13} className="px-5 py-6">
+                      <td colSpan={12} className="px-5 py-6">
                         <Skeleton className="h-6 w-full" />
                       </td>
                     </tr>
@@ -947,15 +1006,39 @@ function TeacherAttendance() {
                       <td className="px-5 py-3">{row.teacherName}</td>
                       <td className="px-5 py-3">{row.periodName}</td>
                       <td className="px-5 py-3 text-xs">{row.startedAt}</td>
-                      <td className="px-5 py-3 text-xs">{row.submittedAt}</td>
+                      <td className="px-5 py-3">
+                        {row.submitted ? (
+                          <>
+                            <span className="inline-flex whitespace-nowrap rounded-full bg-success/15 px-2.5 py-0.5 text-xs font-semibold text-success">
+                              Submitted
+                            </span>
+                            {row.submittedAt && (
+                              <span className="mt-0.5 block whitespace-nowrap text-[11px] text-muted-foreground">{row.submittedAt}</span>
+                            )}
+                          </>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
+                              Not submitted
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void submitSessionFromHistory(row.sessionId)}
+                              disabled={submittingSessionId === row.sessionId}
+                              className="whitespace-nowrap rounded-md bg-success px-2 py-1 text-[11px] font-semibold text-success-foreground hover:bg-success/90 disabled:opacity-50"
+                            >
+                              {submittingSessionId === row.sessionId ? "Submitting…" : "Submit"}
+                            </button>
+                          </div>
+                        )}
+                      </td>
                       <td className="px-5 py-3">{row.timeIn}</td>
-                      <td className="px-5 py-3 text-xs">{row.scanMethod}</td>
                       <td className="px-5 py-3"><StatusBadge status={row.status} /></td>
                     </tr>
                   ))}
                   {!historyLoading && historyFiltered.length === 0 && (
                     <tr>
-                      <td colSpan={13} className="px-5 py-10 text-center text-muted-foreground">
+                      <td colSpan={12} className="px-5 py-10 text-center text-muted-foreground">
                         No history records loaded yet.
                       </td>
                     </tr>
@@ -1061,12 +1144,23 @@ function TeacherAttendance() {
                 className="h-9 w-full rounded-md border border-input bg-background pl-9 pr-3 text-sm"
               />
             </div>
+            {!manualSubmitted && (
+              <button
+                onClick={() => void submitManualAttendance("draft")}
+                disabled={!manualLoaded || manualSaving}
+                title="Save without submitting. Only you can see a draft."
+                className="h-9 px-4 rounded-md border border-border text-sm font-semibold hover:bg-muted disabled:opacity-50"
+              >
+                Save Draft
+              </button>
+            )}
             <button
-              onClick={submitManualAttendance}
+              onClick={() => void submitManualAttendance("submit")}
               disabled={!manualLoaded || manualSaving || manualSubmitted}
+              title="Submit to the school admin and Director of Studies"
               className="h-9 px-4 rounded-md bg-success text-success-foreground text-sm font-semibold hover:bg-success/90 disabled:opacity-50"
             >
-              {manualSubmitted ? "Attendance Submitted" : "Save Attendance"}
+              {manualSubmitted ? "Attendance Submitted" : "Submit Attendance"}
             </button>
           </div>
 
@@ -1174,7 +1268,7 @@ function TeacherAttendance() {
                   </div>
                 ) : (
                   <button
-                    onClick={submitManualAttendance}
+                    onClick={() => void submitManualAttendance("submit")}
                     disabled={!manualAllMarked || manualSaving}
                     className="mt-4 w-full h-10 rounded-md bg-primary text-primary-foreground font-semibold hover:bg-primary/90 disabled:opacity-50"
                   >

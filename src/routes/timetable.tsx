@@ -4,6 +4,7 @@ import { Plus, X, Pencil, Trash2, Loader2, BookOpen, Users, GraduationCap, Print
 import { toast } from "sonner";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { apiRequest } from "@/lib/api";
+import { teacherOptions, type TeacherOption, type UserWithRoles } from "@/lib/teacherOptions";
 
 export const Route = createFileRoute("/timetable")({ component: TimetablePage });
 
@@ -11,7 +12,7 @@ type Period = { id: string; name: string; start_time: string; end_time: string; 
 type Slot = { id: string; section_id: string; subject_id: string; teacher_id: string; period_id: string; day_of_week: number; room?: string | null; term_id?: string | null };
 type Section = { id: string; name: string; full_name: string };
 type Subject = { id: string; name: string; code?: string | null };
-type Teacher = { id: string; name: string; email?: string | null };
+type Teacher = UserWithRoles;
 type Term = { id: string; name: string; is_current?: boolean | null };
 type SectionAssignment = { id: string; teacher_id: string; subject_id: string; section_id: string; term_id?: string | null };
 type CopyLegacyResult = { source_count: number; created_count: number; skipped_count: number; conflicts: string[] };
@@ -71,9 +72,9 @@ function TimetablePage() {
           apiRequest<Period[]>("/timetable-periods?limit=50", AUTH),
           apiRequest<Section[]>("/sections?limit=200", AUTH),
           apiRequest<Subject[]>("/subjects?limit=200", AUTH),
-          // Any school user may be assigned as the teacher of a timetable slot.
-          // Do not filter by the user's primary role here; role management is
-          // independent from timetable responsibility.
+          // All school users, for showing the names of already-assigned slots.
+          // The pickers only offer users holding the teacher role (primary or
+          // additional — e.g. a patron who also teaches); see teacherOptions().
           apiRequest<Teacher[]>("/users?limit=5000", AUTH),
           apiRequest<Term[]>("/terms?limit=100", AUTH).catch(() => []),
         ]);
@@ -384,7 +385,7 @@ function TimetablePage() {
           period={periods.find((p) => p.id === (slotModal?.period_id ?? editingSlot?.period_id ?? ""))}
           day={DAYS.find((d) => d.value === (slotModal?.day_of_week ?? editingSlot?.day_of_week ?? 0))}
           subjects={subjects}
-          teachers={teachers}
+          teachers={teacherOptions(teachers, [editingSlot?.teacher_id, ...Object.values(subjectTeacherMap)])}
           subjectTeacherMap={subjectTeacherMap}
           initialSubjectId={editingSlot?.subject_id ?? ""}
           initialTeacherId={editingSlot?.teacher_id ?? ""}
@@ -411,7 +412,7 @@ function TimetablePage() {
         <CombinedSlotModal
           sections={sections}
           subjects={subjects}
-          teachers={teachers}
+          teachers={teacherOptions(teachers)}
           periods={periods}
           term={terms.find((term) => term.id === termId)}
           onSave={handleSaveCombined}
@@ -426,7 +427,7 @@ function TimetablePage() {
 function SlotModal({
   period, day, subjects, teachers, subjectTeacherMap, initialSubjectId, initialTeacherId, onSave, onClose,
 }: {
-  period?: Period; day?: typeof DAYS[number]; subjects: Subject[]; teachers: Teacher[];
+  period?: Period; day?: typeof DAYS[number]; subjects: Subject[]; teachers: TeacherOption[];
   subjectTeacherMap: Record<string, string>;
   initialSubjectId: string; initialTeacherId: string;
   onSave: (data: { subject_id: string; teacher_id: string }) => void; onClose: () => void;
@@ -470,7 +471,7 @@ function SlotModal({
             <select value={teacherId} onChange={(e) => setTeacherId(e.target.value)} className="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm">
               <option value="">Select teacher…</option>
               {teachers.map((t) => (
-                <option key={t.id} value={t.id}>{t.name}</option>
+                <option key={t.id} value={t.id}>{t.label}</option>
               ))}
             </select>
             {subjectId && subjectTeacherMap[subjectId] && (
@@ -499,7 +500,7 @@ function SlotModal({
 function CombinedSlotModal({
   sections, subjects, teachers, periods, term, onSave, onClose,
 }: {
-  sections: Section[]; subjects: Subject[]; teachers: Teacher[]; periods: Period[]; term?: Term;
+  sections: Section[]; subjects: Subject[]; teachers: TeacherOption[]; periods: Period[]; term?: Term;
   onSave: (data: { section_ids: string[]; subject_id: string; teacher_id: string; period_id: string; day_of_week: number; room?: string }) => Promise<void>;
   onClose: () => void;
 }) {
@@ -531,7 +532,7 @@ function CombinedSlotModal({
             <label className="block"><span className="mb-1 block text-xs font-semibold">Day</span><select value={day} onChange={(event) => setDay(Number(event.target.value))} className="h-9 w-full rounded-lg border border-border bg-background px-3 text-sm">{DAYS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
             <label className="block"><span className="mb-1 block text-xs font-semibold">Period</span><select value={periodId} onChange={(event) => setPeriodId(event.target.value)} className="h-9 w-full rounded-lg border border-border bg-background px-3 text-sm">{periods.filter((period) => !period.is_break).map((period) => <option key={period.id} value={period.id}>{period.name}</option>)}</select></label>
             <label className="block"><span className="mb-1 block text-xs font-semibold">Subject</span><select value={subjectId} onChange={(event) => setSubjectId(event.target.value)} className="h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"><option value="">Select subject</option>{subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}{subject.code ? ` (${subject.code})` : ""}</option>)}</select></label>
-            <label className="block"><span className="mb-1 block text-xs font-semibold">Teacher</span><select value={teacherId} onChange={(event) => setTeacherId(event.target.value)} className="h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"><option value="">Select teacher</option>{teachers.map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.name}</option>)}</select></label>
+            <label className="block"><span className="mb-1 block text-xs font-semibold">Teacher</span><select value={teacherId} onChange={(event) => setTeacherId(event.target.value)} className="h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"><option value="">Select teacher</option>{teachers.map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.label}</option>)}</select></label>
           </div>
           <label className="block"><span className="mb-1 block text-xs font-semibold">Shared room (optional)</span><input value={room} onChange={(event) => setRoom(event.target.value)} className="h-9 w-full rounded-lg border border-border bg-background px-3 text-sm" placeholder="e.g. Room 4" /></label>
           <div className="flex justify-end gap-2 border-t border-border pt-4"><button type="button" onClick={onClose} className="rounded-lg border border-border px-4 py-2 text-sm font-semibold hover:bg-muted">Cancel</button><button type="submit" disabled={saving} className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">{saving ? "Assigning…" : "Assign combined class"}</button></div>

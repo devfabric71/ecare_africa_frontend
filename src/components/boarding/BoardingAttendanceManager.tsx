@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, ClipboardCheck, Download, RefreshCw, Search, Users, Wifi } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CheckCircle2, Clock, Download, FilterX, Percent, RefreshCw, Search, UserX, Users, Wifi, Plane, ScanLine } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest } from "@/lib/api";
 import { deviceLocationApi } from "@/lib/boardingApi";
@@ -8,6 +8,7 @@ import type { DeviceLog } from "@/lib/device-logs-types";
 import { StatCard } from "@/components/ui-kit/StatCard";
 import { Skeleton } from "@/components/ui/skeleton";
 import { exportToExcel } from "@/lib/exportExcel";
+import { localDateInputValue } from "@/lib/dateInput";
 
 type Dormitory    = { id: string; name: string; gender?: string; capacity?: number };
 type Status       = "present" | "absent" | "late" | "on_leave" | "not_scheduled" | "not_scanned";
@@ -35,8 +36,14 @@ const statusLabel: Record<Status, string> = {
   on_leave: "On leave", not_scheduled: "Not scheduled", not_scanned: "Not scanned",
 };
 
-const today = () => new Date().toISOString().slice(0, 10);
+// Local calendar date: toISOString() is UTC and shows yesterday after midnight in UTC+3.
+const today = () => localDateInputValue();
 
+// Device scans are re-read this often; the student roster only reloads when the
+// date, dormitory or roll call changes (or on a manual refresh).
+const SCAN_REFRESH_MS = 10_000;
+
+const studentName = (s: { first_name: string; last_name: string }) => `${s.first_name} ${s.last_name}`.trim();
 
 /**
  * Match only the configured session that the backend resolved for this scan.
@@ -68,6 +75,12 @@ export function BoardingAttendanceManager({ canEdit: _canEdit = false }: { canEd
   const [page,     setPage]     = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [loading,  setLoading]  = useState(true);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+
+  // Each load gets a ticket; a response from an older ticket (e.g. the previous
+  // dormitory) is discarded instead of overwriting the current view.
+  const loadTicket = useRef(0);
+  const rosterRef  = useRef<Roster | null>(null);
 
   // ── Load dormitories ──────────────────────────────────────────────────────
   const loadDormitories = async () => {
@@ -102,21 +115,20 @@ export function BoardingAttendanceManager({ canEdit: _canEdit = false }: { canEd
   };
 
   // ── Fetch device logs and derive per-student statuses ─────────────────────
-  const loadDeviceAttendance = async (nextRoster: Roster) => {
-    const response = await deviceLocationApi.list({ dormitory_id: dormitoryId, location_scope: "dormitory" });
+  const loadDeviceAttendance = async (nextRoster: Roster, dormId: string, day: string, session: string) => {
+    const response = await deviceLocationApi.list({ dormitory_id: dormId, location_scope: "dormitory" });
     const devices = Array.isArray(response) ? response as DeviceInfo[] : [];
-    setDeviceCount(devices.length);
 
     // Fetch all pages from all connected devices
     const allLogs: DeviceLog[] = (await Promise.all(devices.map(async device => {
       const deviceId = device.id ?? device.device_id ?? device.device_uid;
       if (!deviceId) return [];
       try {
-        const first = await fetchDeviceLogs({ page: 1, limit: 200, startDate: date, endDate: date, deviceId });
+        const first = await fetchDeviceLogs({ page: 1, limit: 200, startDate: day, endDate: day, deviceId });
         if (first.meta.totalPages <= 1) return first.data;
         const rest = await Promise.all(
           Array.from({ length: first.meta.totalPages - 1 }, (_, i) =>
-            fetchDeviceLogs({ page: i + 2, limit: 200, startDate: date, endDate: date, deviceId })
+            fetchDeviceLogs({ page: i + 2, limit: 200, startDate: day, endDate: day, deviceId })
               .then(p => p.data).catch(() => [])
           )
         );
@@ -137,7 +149,7 @@ export function BoardingAttendanceManager({ canEdit: _canEdit = false }: { canEd
       const studentId = keyMap.get(String(log.studentId));
       if (!studentId) return;
       if (["not scheduled", "not_scheduled"].includes(String(log.status).toLowerCase())) return;
-      if (!sessionMatches(log.sessionName ?? (log as any).attendance_period, selectedSession)) return;
+      if (!sessionMatches(log.sessionName ?? (log as any).attendance_period, session)) return;
       const logStatus: "present" | "late" = String(log.status).toLowerCase() === "late" ? "late" : "present";
       const existing = scanned.get(studentId);
       if (!existing || (logStatus === "late" && existing.status !== "late")) {
@@ -162,14 +174,34 @@ export function BoardingAttendanceManager({ canEdit: _canEdit = false }: { canEd
         if (result) nextScanResults[student.id] = result;
       }
     });
-    setStatuses(nextStatuses);
-    setScanResults(nextScanResults);
+    return { statuses: nextStatuses, scanResults: nextScanResults, deviceCount: devices.length };
+  };
+
+  const applyDeviceAttendance = (result: Awaited<ReturnType<typeof loadDeviceAttendance>>) => {
+    setStatuses(result.statuses);
+    setScanResults(result.scanResults);
+    setDeviceCount(result.deviceCount);
+    setLastUpdated(new Date());
+  };
+
+  // Re-read device scans for the roster already on screen (no page reset).
+  const refreshScans = async () => {
+    const current = rosterRef.current;
+    if (!current || !dormitoryId) return;
+    const ticket = loadTicket.current;
+    try {
+      const result = await loadDeviceAttendance(current, dormitoryId, date, selectedSession);
+      if (ticket === loadTicket.current) applyDeviceAttendance(result);
+    } catch {
+      // keep the last good view during a transient failure
+    }
   };
 
   // ── Load roster (students in dormitory for this date/session) ─────────────
-  const loadRoster = async (quiet = false) => {
+  const loadRoster = async () => {
     if (!dormitoryId) return;
-    if (!quiet) setLoading(true);
+    const ticket = ++loadTicket.current;
+    setLoading(true);
     try {
       const sessionTypeLegacy: "morning" | "evening" =
         selectedSession.toLowerCase().includes("evening") ? "evening" : "morning";
@@ -209,16 +241,23 @@ export function BoardingAttendanceManager({ canEdit: _canEdit = false }: { canEd
           students: assignedStudents,
         };
       }
+      nextRoster = {
+        ...nextRoster,
+        students: [...nextRoster.students].sort((a, b) => studentName(a).localeCompare(studentName(b))),
+      };
+      const attendance = await loadDeviceAttendance(nextRoster, dormitoryId, date, selectedSession);
+      if (ticket !== loadTicket.current) return; // a newer load superseded this one
+      rosterRef.current = nextRoster;
       setRoster(nextRoster);
-      await loadDeviceAttendance(nextRoster);
+      applyDeviceAttendance(attendance);
       setPage(1);
     } catch (error: any) {
-      if (!quiet) {
-        toast.error(error?.message ?? "Failed to load boarding attendance");
-        setRoster(null);
-      }
+      if (ticket !== loadTicket.current) return;
+      toast.error(error?.message ?? "Failed to load boarding attendance");
+      rosterRef.current = null;
+      setRoster(null);
     } finally {
-      if (!quiet) setLoading(false);
+      if (ticket === loadTicket.current) setLoading(false);
     }
   };
 
@@ -241,12 +280,11 @@ export function BoardingAttendanceManager({ canEdit: _canEdit = false }: { canEd
     const timer = window.setInterval(() => {
       if (busy || document.visibilityState !== "visible") return;
       busy = true;
-      void loadRoster(true).finally(() => { busy = false; });
-    }, 2_000);
+      void refreshScans().finally(() => { busy = false; });
+    }, SCAN_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [loading, dormitoryId, date, selectedSession, dormitories.length]);
 
-  useEffect(() => { if (page > Math.max(1, Math.ceil(filteredStudents.length / pageSize))) setPage(1); });
 
   // ── Derived data ──────────────────────────────────────────────────────────
   const classOptions = useMemo(() => {
@@ -288,13 +326,29 @@ export function BoardingAttendanceManager({ canEdit: _canEdit = false }: { canEd
   }, [roster, search, statuses, statusFilter, genderFilter, classFilter, methodFilter, scanResults]);
 
   const totalPages   = Math.max(1, Math.ceil(filteredStudents.length / pageSize));
-  const pageStudents = filteredStudents.slice((page - 1) * pageSize, page * pageSize);
+  const currentPage  = Math.min(page, totalPages);
+  const pageStudents = filteredStudents.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  const filtersActive =
+    search !== "" || statusFilter !== "all" || genderFilter !== "all" || classFilter !== "all" || methodFilter !== "all";
+  const clearFilters = () => {
+    setSearch(""); setStatusFilter("all"); setGenderFilter("all"); setClassFilter("all"); setMethodFilter("all"); setPage(1);
+  };
+  const toggleStatusFilter = (status: Status) => {
+    setStatusFilter((current) => (current === status ? "all" : status));
+    setPage(1);
+  };
 
   const counts = useMemo(() =>
     Object.values(statuses).reduce(
       (r, s) => ({ ...r, [s]: (r[s] ?? 0) + 1 }),
       { present: 0, absent: 0, late: 0, on_leave: 0, not_scheduled: 0, not_scanned: 0 } as Record<Status, number>
     ), [statuses]);
+
+  const totalStudents = roster?.students.length ?? 0;
+  // Students on approved leave are not expected at roll call.
+  const expected       = Math.max(0, totalStudents - counts.on_leave);
+  const attendanceRate = expected ? Math.round(((counts.present + counts.late) / expected) * 100) : 0;
 
   const genderCounts = useMemo(() =>
     (roster?.students ?? []).reduce((r, s) => {
@@ -442,38 +496,59 @@ export function BoardingAttendanceManager({ canEdit: _canEdit = false }: { canEd
               className="h-9 w-full rounded-md border border-input bg-background pl-9 pr-3 text-sm" />
           </div>
 
+          {filtersActive && (
+            <button onClick={clearFilters}
+              className="h-9 inline-flex items-center gap-1.5 rounded-md border border-border px-3 text-sm font-semibold hover:bg-muted self-end">
+              <FilterX className="h-4 w-4" /> Clear filters
+            </button>
+          )}
+
           {/* Reload */}
-          <button onClick={() => void loadRoster()} disabled={loading}
+          <button onClick={() => void loadRoster()} disabled={loading} title="Reload roster"
             className="h-9 inline-flex items-center gap-1.5 rounded-md border border-border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-50 self-end">
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            Refresh
           </button>
         </div>
       </div>
 
-      <div className="rounded-lg border border-border bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
-        Device attendance follows this session’s configured windows. Unmatched scans do not count for this roll call; this roster refreshes automatically every 2 seconds.
-      </div>
-
-      {/* Stats */}
+      {/* Stats — click a status card to filter the table by it */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-        <StatCard label="Total"   value={roster?.students.length ?? 0} icon={<Users className="h-5 w-5" />}         tone="primary"     compact />
-        <StatCard label="Present" value={counts.present}               icon={<CheckCircle2 className="h-5 w-5" />}   tone="success"     compact />
-        <StatCard label="Absent"  value={counts.absent}                icon={<ClipboardCheck className="h-5 w-5" />} tone="destructive" compact />
-        <StatCard label="Not scanned" value={counts.not_scanned} icon={<ClipboardCheck className="h-5 w-5" />} tone="secondary" compact />
-        <StatCard label="Late"    value={counts.late}                  icon={<ClipboardCheck className="h-5 w-5" />} tone="warning"     compact />
-        <StatCard label="Boys"    value={genderCounts.boys}            icon={<Users className="h-5 w-5" />}          tone="primary"     compact />
-        <StatCard label="Girls"   value={genderCounts.girls}           icon={<Users className="h-5 w-5" />}          tone="primary"     compact />
+        <StatCard label="Total" value={totalStudents} icon={<Users className="h-5 w-5" />} tone="primary" compact
+          trend={`${genderCounts.boys} boys • ${genderCounts.girls} girls`} />
+        <StatCard label="Attendance rate" value={`${attendanceRate}%`} icon={<Percent className="h-5 w-5" />}
+          tone={attendanceRate >= 90 ? "success" : attendanceRate >= 70 ? "warning" : "destructive"} compact
+          trend={`${counts.present + counts.late} of ${expected} expected`} />
+        {([
+          { status: "present",     label: "Present",     icon: <CheckCircle2 className="h-5 w-5" />, tone: "success" },
+          { status: "late",        label: "Late",        icon: <Clock className="h-5 w-5" />,        tone: "warning" },
+          { status: "not_scanned", label: "Not scanned", icon: <ScanLine className="h-5 w-5" />,     tone: "secondary" },
+          { status: "absent",      label: "Absent",      icon: <UserX className="h-5 w-5" />,        tone: "destructive" },
+          { status: "on_leave",    label: "On leave",    icon: <Plane className="h-5 w-5" />,        tone: "primary" },
+        ] as const).map((card) => (
+          <button key={card.status} type="button" onClick={() => toggleStatusFilter(card.status)}
+            aria-pressed={statusFilter === card.status} title={`Show only ${card.label.toLowerCase()} students`}
+            className={`rounded-xl text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+              statusFilter === card.status ? "ring-2 ring-primary" : "hover:opacity-90"}`}>
+            <StatCard label={card.label} value={counts[card.status]} icon={card.icon} tone={card.tone} compact
+              trend={totalStudents ? `${Math.round((counts[card.status] / totalStudents) * 100)}%` : "0%"} className="h-full" />
+          </button>
+        ))}
       </div>
 
-      <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
-        <span>On leave: <b className="text-foreground">{counts.on_leave}</b></span>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
         <span>Session: <b className="text-foreground">{selectedSession}</b></span>
         <span className="inline-flex items-center gap-1.5">
-          <Wifi className="h-3.5 w-3.5 text-success" />
-          {deviceCount} device{deviceCount === 1 ? "" : "s"} connected
+          <Wifi className={`h-3.5 w-3.5 ${deviceCount ? "text-success" : "text-muted-foreground"}`} />
+          {deviceCount} device{deviceCount === 1 ? "" : "s"} in this dormitory
         </span>
-        <span className="text-[11px]">
-          Only a scan matched to this configured session counts. Students without one appear as Not scanned.
+        <span>
+          Last updated: <b className="text-foreground">
+            {lastUpdated ? lastUpdated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "—"}
+          </b> (scans refresh every {SCAN_REFRESH_MS / 1000}s)
+        </span>
+        <span className="basis-full text-[11px]">
+          Only a scan that falls inside this session's configured window counts. Students without one show as Not scanned.
         </span>
       </div>
 
@@ -524,7 +599,7 @@ export function BoardingAttendanceManager({ canEdit: _canEdit = false }: { canEd
                     return (
                       <tr key={student.id} className="border-t border-border hover:bg-muted/20">
                         <td className="px-4 py-3 text-muted-foreground text-xs">
-                          {(page - 1) * pageSize + i + 1}
+                          {(currentPage - 1) * pageSize + i + 1}
                         </td>
                         <td className="px-4 py-3 font-medium whitespace-nowrap">
                           {student.first_name} {student.last_name}
@@ -553,7 +628,7 @@ export function BoardingAttendanceManager({ canEdit: _canEdit = false }: { canEd
             {/* Pagination */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-sm">
               <span className="text-muted-foreground text-xs">
-                {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, filteredStudents.length)} of {filteredStudents.length}
+                {filteredStudents.length ? (currentPage - 1) * pageSize + 1 : 0}–{Math.min(currentPage * pageSize, filteredStudents.length)} of {filteredStudents.length}
               </span>
               <div className="flex items-center gap-2">
                 <label className="text-xs text-muted-foreground">Show</label>
@@ -564,10 +639,10 @@ export function BoardingAttendanceManager({ canEdit: _canEdit = false }: { canEd
                   <option value={50}>50</option>
                   <option value={100}>100</option>
                 </select>
-                <button disabled={page <= 1} onClick={() => setPage(p => p - 1)}
+                <button disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}
                   className="h-8 rounded-md border border-border px-3 disabled:opacity-40 text-sm">Previous</button>
-                <span className="text-xs text-muted-foreground">{page} / {totalPages}</span>
-                <button disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}
+                <span className="text-xs text-muted-foreground">{currentPage} / {totalPages}</span>
+                <button disabled={currentPage >= totalPages} onClick={() => setPage(currentPage + 1)}
                   className="h-8 rounded-md border border-border px-3 disabled:opacity-40 text-sm">Next</button>
               </div>
             </div>
