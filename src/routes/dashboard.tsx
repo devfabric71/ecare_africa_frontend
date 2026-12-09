@@ -178,6 +178,9 @@ function DashboardPage() {
   // and holidays are not study days, so nobody is reported absent on them.
   const [overview, setOverview] = useState<AttendanceOverview | null>(null);
   const [weekly, setWeekly] = useState<AttendanceWeekly | null>(null);
+  // Shown instead of silent zeros when the attendance endpoints fail (e.g. the
+  // backend has not been redeployed with /dashboard/attendance-overview).
+  const [attendanceError, setAttendanceError] = useState<string | null>(null);
   const [classPie, setClassPie] = useState<Array<{ name: string; value: number }>>([]);
   const [recentCheckins, setRecentCheckins] = useState<RecentCheckin[]>([]);
   const [absenceAlerts, setAbsenceAlerts] = useState<AbsenceAlert[]>([]);
@@ -205,7 +208,10 @@ function DashboardPage() {
       try {
         const today = localDateInputValue();
         const [overviewData, weeklyData, todayDeviceLogs, classes, sections, sessions, records, deviceListRaw, liveStatuses] = await Promise.all([
-          fetchAttendanceOverview().catch(() => null),
+          fetchAttendanceOverview().catch((error: any) => {
+            setAttendanceError(error?.message ?? "Could not load attendance figures");
+            return null;
+          }),
           fetchAttendanceWeekly().catch(() => null),
           fetchTodayAttendance().catch(() => ({ data: [] as DeviceLog[] })),
           apiRequest<ClassRecord[]>("/classes?limit=200", { auth: "school" }).catch(() => []),
@@ -242,6 +248,7 @@ function DashboardPage() {
 
         setDevices(Array.isArray(deviceList) ? deviceList : []);
         setOverview(overviewData);
+        if (overviewData) setAttendanceError(null);
         setWeekly(weeklyData);
 
         // Fall back to Mon–Fri when the overview request failed.
@@ -376,7 +383,10 @@ function DashboardPage() {
       try {
         const [liveStatuses, overviewData, weeklyData, todayDeviceLogs] = await Promise.all([
           deviceApi.getLiveStatuses().catch(() => null),
-          fetchAttendanceOverview().catch(() => null),
+          fetchAttendanceOverview().catch((error: any) => {
+            setAttendanceError(error?.message ?? "Could not load attendance figures");
+            return null;
+          }),
           fetchAttendanceWeekly().catch(() => null),
           fetchTodayAttendance().catch(() => null),
         ]);
@@ -401,7 +411,10 @@ function DashboardPage() {
           }));
         }
         // Update attendance figures silently
-        if (overviewData) setOverview(overviewData);
+        if (overviewData) {
+          setOverview(overviewData);
+          setAttendanceError(null);
+        }
         if (weeklyData) setWeekly(weeklyData);
         // Update recent check-ins silently
         if (todayDeviceLogs?.data) {
@@ -445,6 +458,15 @@ function DashboardPage() {
         <DashboardSkeleton />
       ) : (
         <>
+          {attendanceError && (
+            <div className="mb-6 flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+              <XCircle className="mt-0.5 h-5 w-5 shrink-0" />
+              <span>
+                <span className="font-semibold">Attendance figures could not be loaded.</span>{" "}
+                The numbers below are not real. {attendanceError}
+              </span>
+            </div>
+          )}
           {overview && !overview.isStudyDay && <NonStudyDayBanner overview={overview} />}
 
           <ClassAttendanceSection overview={overview} />
