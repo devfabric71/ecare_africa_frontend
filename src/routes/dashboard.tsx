@@ -178,6 +178,9 @@ function DashboardPage() {
   // and holidays are not study days, so nobody is reported absent on them.
   const [overview, setOverview] = useState<AttendanceOverview | null>(null);
   const [weekly, setWeekly] = useState<AttendanceWeekly | null>(null);
+  // Shown instead of silent zeros when the attendance endpoints fail (e.g. the
+  // backend has not been redeployed with /dashboard/attendance-overview).
+  const [attendanceError, setAttendanceError] = useState<string | null>(null);
   const [classPie, setClassPie] = useState<Array<{ name: string; value: number }>>([]);
   const [recentCheckins, setRecentCheckins] = useState<RecentCheckin[]>([]);
   const [absenceAlerts, setAbsenceAlerts] = useState<AbsenceAlert[]>([]);
@@ -205,7 +208,10 @@ function DashboardPage() {
       try {
         const today = localDateInputValue();
         const [overviewData, weeklyData, todayDeviceLogs, classes, sections, sessions, records, deviceListRaw, liveStatuses] = await Promise.all([
-          fetchAttendanceOverview().catch(() => null),
+          fetchAttendanceOverview().catch((error: any) => {
+            setAttendanceError(error?.message ?? "Could not load attendance figures");
+            return null;
+          }),
           fetchAttendanceWeekly().catch(() => null),
           fetchTodayAttendance().catch(() => ({ data: [] as DeviceLog[] })),
           apiRequest<ClassRecord[]>("/classes?limit=200", { auth: "school" }).catch(() => []),
@@ -242,6 +248,7 @@ function DashboardPage() {
 
         setDevices(Array.isArray(deviceList) ? deviceList : []);
         setOverview(overviewData);
+        if (overviewData) setAttendanceError(null);
         setWeekly(weeklyData);
 
         // Fall back to Mon–Fri when the overview request failed.
@@ -376,7 +383,10 @@ function DashboardPage() {
       try {
         const [liveStatuses, overviewData, weeklyData, todayDeviceLogs] = await Promise.all([
           deviceApi.getLiveStatuses().catch(() => null),
-          fetchAttendanceOverview().catch(() => null),
+          fetchAttendanceOverview().catch((error: any) => {
+            setAttendanceError(error?.message ?? "Could not load attendance figures");
+            return null;
+          }),
           fetchAttendanceWeekly().catch(() => null),
           fetchTodayAttendance().catch(() => null),
         ]);
@@ -401,7 +411,10 @@ function DashboardPage() {
           }));
         }
         // Update attendance figures silently
-        if (overviewData) setOverview(overviewData);
+        if (overviewData) {
+          setOverview(overviewData);
+          setAttendanceError(null);
+        }
         if (weeklyData) setWeekly(weeklyData);
         // Update recent check-ins silently
         if (todayDeviceLogs?.data) {
@@ -445,6 +458,15 @@ function DashboardPage() {
         <DashboardSkeleton />
       ) : (
         <>
+          {attendanceError && (
+            <div className="mb-6 flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+              <XCircle className="mt-0.5 h-5 w-5 shrink-0" />
+              <span>
+                <span className="font-semibold">Attendance figures could not be loaded.</span>{" "}
+                The numbers below are not real. {attendanceError}
+              </span>
+            </div>
+          )}
           {overview && !overview.isStudyDay && <NonStudyDayBanner overview={overview} />}
 
           <ClassAttendanceSection overview={overview} />
@@ -683,20 +705,33 @@ function TallyCard({
 
 function DeviceAttendanceSection({ overview }: { overview: AttendanceOverview | null }) {
   const d = overview?.device;
-  const total = d?.total;
-  const expected = total?.expected ?? 0;
+  const scans = d?.scans;
   return (
     <section className="mt-8">
       <SectionHeader
         title="Device Attendance"
         subtitle="Biometric / card taps – day scholars at the school gates, boarders at their dormitories"
       />
-      <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Total Present" value={total?.present ?? 0} icon={<CheckCircle2 className="h-5 w-5" />} trend={`${percentOf(total?.present ?? 0, expected)} of ${expected} expected`} tone="success" />
-        <StatCard label="Came On Time" value={total?.onTime ?? 0} icon={<Clock className="h-5 w-5" />} trend={`${percentOf(total?.onTime ?? 0, expected)} of expected`} tone="primary" />
-        <StatCard label="Came Late" value={total?.late ?? 0} icon={<Clock className="h-5 w-5" />} trend={`${percentOf(total?.late ?? 0, expected)} of expected`} tone="warning" />
-        <StatCard label="Total Absent" value={total?.absent ?? 0} icon={<XCircle className="h-5 w-5" />} trend={`${percentOf(total?.absent ?? 0, expected)} of expected`} tone="destructive" />
+      {/* Same figures as Attendance → Device Attendance for today (all sessions). */}
+      <div className="grid gap-4 grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+        <StatCard label="Total Scans" value={scans?.scans ?? 0} icon={<Users className="h-5 w-5" />} trend="Device scans today" tone="primary" />
+        <StatCard label="Unique Students" value={scans?.uniqueStudents ?? 0} icon={<Users className="h-5 w-5" />} trend="Students who scanned" tone="primary" />
+        <StatCard label="Present" value={scans?.present ?? 0} icon={<CheckCircle2 className="h-5 w-5" />} trend="Scans on time" tone="success" />
+        <StatCard label="Late" value={scans?.late ?? 0} icon={<Clock className="h-5 w-5" />} trend="Late arrival scans" tone="warning" />
+        <StatCard label="Absent" value={scans?.absent ?? 0} icon={<XCircle className="h-5 w-5" />} trend="Scans marked absent" tone="destructive" />
       </div>
+      {scans && scans.bySession.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2 text-xs">
+          {scans.bySession.map((session) => (
+            <span key={session.session} className="rounded-full border border-border bg-card px-3 py-1">
+              <b>{session.session}</b>: {session.scans} scans · {session.uniqueStudents} students ·{" "}
+              <span className="text-success">{session.present} present</span> ·{" "}
+              <span className="text-amber-700">{session.late} late</span>
+              {session.absent > 0 && <> · <span className="text-destructive">{session.absent} absent</span></>}
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="grid gap-4 grid-cols-1 xl:grid-cols-2 mt-4">
         <div className="rounded-xl border border-border bg-muted/30 p-4">

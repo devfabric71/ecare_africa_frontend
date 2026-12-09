@@ -8,6 +8,10 @@ export type AttendanceTally = {
   absent: number;
 };
 
+/** Same figures as the /attendance/device-attendance page for the day. */
+export type ScanCounts = { scans: number; uniqueStudents: number; present: number; late: number; absent: number };
+export type ScanSummary = ScanCounts & { bySession: Array<ScanCounts & { session: string }> };
+
 export type StudyDayInfo = {
   date: string;
   isStudyDay: boolean;
@@ -29,6 +33,7 @@ export type AttendanceOverview = StudyDayInfo & {
     totalTeachers: number;
   };
   device: {
+    scans?: ScanSummary;
     total: AttendanceTally;
     dayScholar: { schoolEntry: AttendanceTally; evening: AttendanceTally };
     boarding: {
