@@ -7,6 +7,7 @@ import { DosLayout } from "@/components/layout/DosLayout";
 import { directorOfStudiesRouteGuard } from "@/lib/schoolAuth";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest } from "@/lib/api";
+import { teacherOptions, type UserWithRoles } from "@/lib/teacherOptions";
 import { Link } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/dos/timetable")({
@@ -24,7 +25,7 @@ const DAYS = [
 type Period   = { id: string; name: string; start_time: string; end_time: string; is_break: boolean; sort_order: number };
 type Section  = { id: string; name: string; full_name: string };
 type Subject  = { id: string; name: string; code?: string | null };
-type Teacher  = { id: string; name: string };
+type Teacher  = UserWithRoles;
 type Term     = { id: string; name: string; is_current?: boolean | null };
 type Slot     = { id: string; section_id: string; subject_id: string; teacher_id: string; period_id: string; day_of_week: number; room?: string | null; term_id?: string | null };
 
@@ -343,7 +344,7 @@ function DosTimetablePage() {
                 <select value={addTeacherId} onChange={e => setAddTeacherId(e.target.value)} required
                   className="w-full h-9 rounded-lg border border-border bg-background px-3 text-sm">
                   <option value="">— Select —</option>
-                  {teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  {teacherOptions(teachers, [addTeacherId]).map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
                 </select>
               </div>
               <div>

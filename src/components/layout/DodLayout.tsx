@@ -165,9 +165,6 @@ export function DodLayout({
               <LogOut className="h-4 w-4" />
             </button>
           </div>
-          <div className="mt-2">
-            <RoleSwitcher compact />
-          </div>
         </div>
       </aside>
 
@@ -181,7 +178,7 @@ export function DodLayout({
               <h1 className="font-display text-xl md:text-2xl font-bold truncate">{title}</h1>
               {subtitle && <p className="text-xs md:text-sm text-muted-foreground mt-0.5">{subtitle}</p>}
             </div>
-            <div className="hidden md:block"><RoleSwitcher compact /></div>
+            <div className="shrink-0"><RoleSwitcher compact /></div>
             <div className="hidden sm:flex items-center gap-3 rounded-lg px-2 py-1.5">
               <div className="text-right leading-tight">
                 <div className="text-sm font-semibold">{displayName}</div>

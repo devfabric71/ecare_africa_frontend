@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest } from "@/lib/api";
 import { syncTeacherAssignments } from "@/lib/teacher-assignments";
 import { useSchoolCountryName } from "@/hooks/useSchoolCountry";
-import { getSchoolAuth, isSchoolAdminRole } from "@/lib/schoolAuth";
+import { getActiveRole, getSchoolAuth, isSchoolAdminRole } from "@/lib/schoolAuth";
 
 export const Route = createFileRoute("/staff/")({ component: StaffPage });
 

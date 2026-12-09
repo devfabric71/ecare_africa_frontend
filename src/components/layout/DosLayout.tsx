@@ -18,56 +18,23 @@ type NavSection = { section: string; items: NavItem[] };
 
 const NAV: NavSection[] = [
   {
-    section: "Overview",
-    items: [
-      { to: "/dos/dashboard",     label: "Dashboard",             icon: LayoutDashboard },
-      { to: "/dos/attendance",    label: "Attendance Overview",   icon: ClipboardCheck  },
-      { to: "/dos/reports",       label: "Academic Reports",      icon: BarChart3       },
-      { to: "/dos/alerts",        label: "Academic Alerts",       icon: ClipboardCheck  },
-    ],
-  },
-  {
     section: "Academic",
     items: [
-      { to: "/dos/classes",       label: "Classes & Subjects",    icon: BookOpen        },
-      { to: "/dos/timetable",     label: "Timetable Overview",    icon: CalendarDays    },
-      { to: "/dos/curriculum",    label: "Curriculum",            icon: BookOpen        },
-      { to: "/dos/syllabus",      label: "Syllabus Progress",     icon: BookOpen        },
-      { to: "/dos/lesson-plans",  label: "Lesson Plans",          icon: BookOpen        },
-      { to: "/dos/assessments",   label: "Assessments",           icon: GraduationCap   },
-      { to: "/dos/exams",         label: "Exams & Results",       icon: GraduationCap   },
-    ],
-  },
-  {
-    section: "Staff",
-    items: [
-      { to: "/dos/staff",         label: "Teaching Staff",        icon: Users           },
-      { to: "/dos/substitutions", label: "Substitutions",         icon: Users           },
-      { to: "/dos/meetings",      label: "Academic Meetings",     icon: CalendarDays    },
-    ],
-  },
-  {
-    section: "Monitoring",
-    items: [
-      { to: "/dos/performance",   label: "Academic Performance",  icon: BarChart3       },
-      { to: "/dos/risk",          label: "At-Risk Students",      icon: ClipboardCheck  },
-      { to: "/dos/interventions", label: "Interventions",         icon: ClipboardCheck  },
-      { to: "/dos/referrals",     label: "DOD/DOS Referrals",     icon: Users           },
-    ],
-  },
-  {
-    section: "Workspace",
-    items: [
-      { to: "/attendance",        label: "Full Attendance",       icon: ClipboardCheck  },
-      { to: "/exams",             label: "Full Exams",            icon: GraduationCap   },
-      { to: "/subject-assignments",label:"Teacher Assignments",   icon: Users           },
-      { to: "/timetable",         label: "Full Timetable",        icon: CalendarDays    },
+      { to: "/dos/dashboard",       label: "Dashboard",            icon: LayoutDashboard },
+      { to: "/dos/classes",         label: "Classes & Subjects",   icon: BookOpen        },
+      { to: "/dos/attendance",      label: "Attendance Overview",  icon: ClipboardCheck  },
+      { to: "/attendance",          label: "Attendance Workspace", icon: ClipboardCheck  },
+      { to: "/subject-assignments", label: "Teacher Assignments",  icon: Users           },
+      { to: "/timetable",           label: "Timetable",            icon: CalendarDays    },
+      { to: "/dos/exams",           label: "Exams & Results",      icon: GraduationCap   },
+      { to: "/dos/reports",         label: "Academic Reports",     icon: BarChart3       },
+      { to: "/dos/staff",           label: "Teaching Staff",       icon: Users           },
     ],
   },
   {
     section: "Communication",
     items: [
-      { to: "/notifications",     label: "Notifications & News",  icon: Bell            },
+      { to: "/notifications",       label: "Notifications & News", icon: Bell            },
     ],
   },
 ];
@@ -175,9 +142,6 @@ export function DosLayout({
               <LogOut className="h-4 w-4" />
             </button>
           </div>
-          <div className="mt-2">
-            <RoleSwitcher compact />
-          </div>
         </div>
       </aside>
 
@@ -191,7 +155,7 @@ export function DosLayout({
               <h1 className="font-display text-xl md:text-2xl font-bold truncate">{title}</h1>
               {subtitle && <p className="text-xs md:text-sm text-muted-foreground mt-0.5">{subtitle}</p>}
             </div>
-            <div className="hidden md:block"><RoleSwitcher compact /></div>
+            <div className="shrink-0"><RoleSwitcher compact /></div>
             <div className="hidden sm:flex items-center gap-3 rounded-lg px-2 py-1.5">
               <div className="text-right leading-tight">
                 <div className="text-sm font-semibold">{displayName}</div>
