@@ -1,7 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { DosWorkItemsPage, dosWorkItemGuard } from "@/components/dos/DosWorkItemsPage";
+import { ParentChat } from "@/components/chat/ParentChat";
+import { DosLayout } from "@/components/layout/DosLayout";
+import { directorOfStudiesRouteGuard } from "@/lib/schoolAuth";
 
 export const Route = createFileRoute("/dos/chat")({
-  beforeLoad: ({ location }) => dosWorkItemGuard(location),
-  component: () => <DosWorkItemsPage type="parent_chat" description="Track student-linked parent academic conversations and follow-up." />,
+  beforeLoad: ({ location }) => directorOfStudiesRouteGuard(location),
+  component: () => (
+    <DosLayout title="Parent Chat" subtitle="Messages with parents">
+      <ParentChat role="director_of_studies" />
+    </DosLayout>
+  ),
 });

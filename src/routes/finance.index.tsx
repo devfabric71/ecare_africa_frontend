@@ -6,7 +6,7 @@ import {
 } from "recharts";
 import {
   Wallet, TrendingUp, AlertTriangle, Users, Receipt, Boxes,
-  ListTree, FileText, BarChart3, ArrowRight,
+  ListTree, FileText, BarChart3, ArrowRight, GraduationCap,
 } from "lucide-react";
 import { FinanceLayout, ChartCard } from "@/components/layout/FinanceLayout";
 import { StatCard } from "@/components/ui-kit/StatCard";
@@ -28,6 +28,7 @@ const QUICK_LINKS = [
   { to: "/finance/fee-structure", label: "Fee Structure", icon: ListTree },
   { to: "/finance/invoices", label: "Invoices", icon: FileText },
   { to: "/finance/payments", label: "Payments", icon: Wallet },
+  { to: "/finance/scholarships", label: "Scholarships", icon: GraduationCap },
   { to: "/finance/payroll", label: "Payroll", icon: Users },
   { to: "/finance/expenses", label: "Expenses", icon: Receipt },
   { to: "/finance/inventory", label: "Inventory", icon: Boxes },

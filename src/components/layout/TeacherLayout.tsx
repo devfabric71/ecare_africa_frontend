@@ -3,7 +3,7 @@ import { SuspendedBanner } from "@/components/layout/SuspendedBanner";
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, BookOpen, ClipboardCheck, GraduationCap,
-  Calendar, User, LogOut, Menu, X, MessageSquare, Users, Bell,
+  Calendar, User, LogOut, Menu, X, MessageSquare, Users, Bell, ShieldAlert,
 } from "lucide-react";
 import { clearSchoolAuth } from "@/lib/schoolAuth";
 import { cn } from "@/lib/utils";
@@ -18,6 +18,8 @@ const BASE_NAV = [
   { to: "/teacher/attendance",         label: "Attendance",      icon: ClipboardCheck },
   { to: "/teacher/combined-attendance",label: "Combined Class",  icon: Users },
   { to: "/teacher/exams",              label: "Record Marks",    icon: BookOpen },
+  { to: "/teacher/assignments",        label: "Assignments",     icon: ClipboardCheck },
+  { to: "/teacher/discipline",         label: "Discipline",      icon: ShieldAlert },
   { to: "/teacher/schedule",           label: "My Timetable",    icon: Calendar },
   { to: "/teacher/profile",            label: "My Profile",      icon: User },
   { to: "/exams/grade-update-requests",label: "Grade Requests",  icon: MessageSquare },

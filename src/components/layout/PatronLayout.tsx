@@ -3,7 +3,7 @@ import { SuspendedBanner } from "@/components/layout/SuspendedBanner";
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, CalendarDays, Home, ClipboardCheck,
-  Utensils, LogOut, Menu, X, UserCheck, Bell,
+  Utensils, LogOut, Menu, X, UserCheck, Bell, ShieldAlert,
 } from "lucide-react";
 import { clearSchoolAuth } from "@/lib/schoolAuth";
 import { cn } from "@/lib/utils";
@@ -21,6 +21,7 @@ const NAV = [
       { to: "/patron/attendance",  matronTo: "/matron/attendance",  label: "Boarding Attendance", icon: ClipboardCheck },
       { to: "/patron/leaves",      matronTo: "/patron/leaves",      label: "Leave & Returns",     icon: CalendarDays },
       { to: "/patron/dining",      matronTo: "/patron/dining",      label: "Dining Attendance",   icon: Utensils },
+      { to: "/patron/discipline",  matronTo: "/patron/discipline",  label: "Discipline",          icon: ShieldAlert },
     ],
   },
   {

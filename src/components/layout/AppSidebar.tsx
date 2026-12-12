@@ -5,7 +5,7 @@ import {
   Heart, MessageSquare, Settings, LogOut, X,
   Home, FileText, Briefcase, ChevronDown, UserCheck,
   Cpu, UserPlus, ListChecks, GraduationCap, Clock3,
-  CalendarClock, Headphones,
+  CalendarClock, Headphones, ShieldAlert,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import logo from "@/assets/logo.png";
@@ -26,6 +26,7 @@ const SECTIONS: Section[] = [
     { to: "/dashboard",         label: "Dashboard",           icon: LayoutDashboard, module: "dashboard" },
     { to: "/attendance",        label: "Attendance",          icon: ScanLine,        module: "attendance" },
     { to: "/students",          label: "Students",            icon: Users,           module: "students"   },
+    { to: "/discipline",        label: "Discipline Cases",    icon: ShieldAlert,     module: "students"   },
     { to: "/classes",           label: "Classes",             icon: BookOpen,        module: "classes"    },
     { to: "/timetable",         label: "Timetable",           icon: CalendarClock,   module: "classes"    },
     { to: "/subject-assignments",label:"Subject Assignments", icon: BookOpen,        module: "classes"    },
@@ -45,6 +46,7 @@ const SECTIONS: Section[] = [
   ]},
   { id: "hr", label: "HR", items: [
     { to: "/staff", label: "Staff", icon: Briefcase, module: "staff" },
+    { to: "/attendance/staff-attendance", label: "Staff Attendance", icon: UserCheck, module: "attendance" },
   ]},
   { id: "comm", label: "Communication", items: [
     { to: "/parents",               label: "Parents",             icon: Heart,        module: "parents"       },
@@ -65,11 +67,13 @@ const DOS_SECTIONS: Section[] = [
     { to: "/dos/classes",        label: "Classes & Subjects", icon: BookOpen,        module: "classes"     },
     { to: "/dos/attendance",     label: "Attendance Overview",icon: ClipboardCheck,  module: "attendance"  },
     { to: "/attendance",         label: "Attendance Workspace",icon: ScanLine,       module: "attendance"  },
+    { to: "/dos/staff-attendance", label: "Staff Attendance", icon: UserCheck,      module: "attendance"  },
     { to: "/subject-assignments",label: "Teacher Assignments",icon: BookOpen,        module: "classes"     },
     { to: "/timetable",          label: "Timetable",          icon: CalendarClock,   module: "classes"     },
     { to: "/dos/exams",          label: "Exams & Results",    icon: GraduationCap,   module: "exams"       },
     { to: "/reports",            label: "Academic Reports",   icon: FileText,        module: "reports"     },
     { to: "/dos/staff",          label: "Teaching Staff",     icon: Briefcase,       module: "staff"       },
+    { to: "/dos/discipline",     label: "Discipline Cases",   icon: ShieldAlert,     module: "students"    },
   ]},
   { id: "comm",           label: "Communication", items: [
     { to: "/notifications",      label: "Notifications & News",icon: MessageSquare,  module: "notifications"},

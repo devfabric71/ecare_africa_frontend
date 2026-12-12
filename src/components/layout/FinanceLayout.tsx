@@ -15,6 +15,7 @@ import {
   Menu,
   X,
   Bell,
+  GraduationCap,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCurrentUser, getInitials, formatRole } from "@/hooks/useCurrentUser";
@@ -36,6 +37,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
       { to: "/finance/fee-structure", label: "Fee Structure", icon: ListTree },
       { to: "/finance/invoices", label: "Invoices", icon: FileText },
       { to: "/finance/payments", label: "Payments", icon: Wallet },
+      { to: "/finance/scholarships", label: "Scholarships", icon: GraduationCap },
     ],
   },
   {

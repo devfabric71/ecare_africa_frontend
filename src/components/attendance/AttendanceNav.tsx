@@ -11,6 +11,7 @@ const TABS: Tab[] = [
   { to: "/attendance/dining-assignments", label: "Assign Dining Teachers",  schoolAdminOnly: true },
   { to: "/attendance/dining-reports",     label: "Dining Reports"           },
   { to: "/attendance/device-attendance",  label: "Device Attendance"        },
+  { to: "/attendance/staff-attendance",   label: "Staff Attendance"         },
   { to: "/attendance/messages",           label: "SMS Settings"             },
   { to: "/attendance/bulk-sms",           label: "Bulk SMS"                 },
   { to: "/attendance/unscheduled-scans",  label: "Out-of-session Scans"     },

@@ -5,7 +5,7 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, ClipboardCheck, BookOpen,
   BarChart3, CalendarDays, Users, GraduationCap,
-  LogOut, Menu, X, FileText, Pencil, Award, Bell,
+  LogOut, Menu, X, FileText, Pencil, Award, Bell, MessageSquare, ShieldAlert, UserCheck,
 } from "lucide-react";
 import { clearSchoolAuth } from "@/lib/schoolAuth";
 import { cn } from "@/lib/utils";
@@ -24,17 +24,20 @@ const NAV: NavSection[] = [
       { to: "/dos/classes",         label: "Classes & Subjects",   icon: BookOpen        },
       { to: "/dos/attendance",      label: "Attendance Overview",  icon: ClipboardCheck  },
       { to: "/attendance",          label: "Attendance Workspace", icon: ClipboardCheck  },
+      { to: "/dos/staff-attendance", label: "Staff Attendance",    icon: UserCheck       },
       { to: "/subject-assignments", label: "Teacher Assignments",  icon: Users           },
       { to: "/timetable",           label: "Timetable",            icon: CalendarDays    },
       { to: "/dos/exams",           label: "Exams & Results",      icon: GraduationCap   },
       { to: "/dos/reports",         label: "Academic Reports",     icon: BarChart3       },
       { to: "/dos/staff",           label: "Teaching Staff",       icon: Users           },
+      { to: "/dos/discipline",      label: "Discipline Cases",     icon: ShieldAlert     },
     ],
   },
   {
     section: "Communication",
     items: [
       { to: "/notifications",       label: "Notifications & News", icon: Bell            },
+      { to: "/dos/chat",            label: "Parent Chat",          icon: MessageSquare   },
     ],
   },
 ];

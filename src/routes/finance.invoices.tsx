@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Search, X, Printer, Plus, Send, Wallet } from "lucide-react";
+import { Search, X, Printer, Plus, Send, Wallet, GraduationCap } from "lucide-react";
 import { toast } from "sonner";
 import { FinanceLayout, StatusPill } from "@/components/layout/FinanceLayout";
 import { StatCard } from "@/components/ui-kit/StatCard";
@@ -13,7 +13,7 @@ import { studentIdNumber } from "@/lib/studentIdentity";
 import {
   formatRWF, toNum,
   listInvoices, createInvoice, issueInvoice, payInvoice,
-  listFeeStructures,
+  listFeeStructures, previewInvoiceScholarship,
   type Invoice, type InvoiceStatus, type InvoiceListMeta, type FeeStructure,
 } from "@/lib/financeApi";
 
@@ -233,12 +233,36 @@ function GenerateInvoiceModal({
     .map((f) => ({ label: f.name, amount: toNum(f.amount), fee_structure_id: f.id }));
   const subtotal = items.reduce((s, i) => s + i.amount, 0);
   const discountAmount = Number(discount.replace(/[^\d.]/g, "")) || 0;
-  const total = Math.max(0, subtotal - discountAmount);
+
+  // The server applies the student's active scholarship; preview it here.
+  const [scholarship, setScholarship] = useState<{ label: string; sponsor: string | null; amount: number } | null>(null);
+  const itemsKey = items.map((i) => i.fee_structure_id).join(",");
+  useEffect(() => {
+    if (!studentId) { setScholarship(null); return; }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      previewInvoiceScholarship({
+        student_id: studentId,
+        academic_year_id: session.academicYear?.id ?? null,
+        term_id: session.term?.id ?? null,
+        items: items.map((i) => ({ amount: i.amount, fee_structure_id: i.fee_structure_id })),
+      })
+        .then((res) => {
+          if (cancelled) return;
+          setScholarship(res.scholarship ? { label: res.scholarship.label, sponsor: res.scholarship.sponsor, amount: toNum(res.amount) } : null);
+        })
+        .catch(() => { if (!cancelled) setScholarship(null); });
+    }, 200);
+    return () => { cancelled = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentId, itemsKey, session.academicYear?.id, session.term?.id]);
+  const scholarshipAmount = scholarship?.amount ?? 0;
+  const total = Math.max(0, subtotal - scholarshipAmount - discountAmount);
 
   const submit = async () => {
     if (!studentId) { toast.error("Select a student"); return; }
     if (items.length === 0) { toast.error("Select at least one fee item"); return; }
-    if (discountAmount > subtotal) { toast.error("Discount cannot exceed the invoice subtotal"); return; }
+    if (discountAmount > subtotal - scholarshipAmount) { toast.error("Discount cannot exceed the amount left after the scholarship"); return; }
 
     setSubmitting(true);
     try {
@@ -303,6 +327,21 @@ function GenerateInvoiceModal({
           {session.label && <span className="text-muted-foreground"> · {session.label}</span>}
         </div>
       )}
+      {selectedStudent && scholarship && (
+        <div className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
+          <GraduationCap className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+          <div>
+            <div className="font-semibold">{scholarship.label}{scholarship.sponsor ? ` · ${scholarship.sponsor}` : ""}</div>
+            <div className="text-xs text-muted-foreground">
+              {items.length === 0
+                ? "The scholarship is deducted automatically from the fee items you select."
+                : scholarshipAmount > 0
+                  ? `${formatRWF(scholarshipAmount)} will be deducted automatically.`
+                  : "The selected fee items are not covered by this scholarship (or this term's allowance is used up)."}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div>
         <div className="text-xs font-bold text-muted-foreground mb-2">Fee Items</div>
@@ -329,8 +368,14 @@ function GenerateInvoiceModal({
 
       <TextField label="Discount (RWF)" value={discount} onChange={setDiscount} placeholder="0" hint="Optional discount deducted from the invoice subtotal" />
 
+      {scholarshipAmount > 0 && (
+        <div className="flex justify-between text-sm border-t border-border pt-3">
+          <span className="text-muted-foreground">Subtotal {formatRWF(subtotal)} · Scholarship</span>
+          <span className="font-mono text-success">− {formatRWF(scholarshipAmount)}</span>
+        </div>
+      )}
       <div className="flex justify-between text-sm border-t border-border pt-3">
-        <span className="text-muted-foreground">Total after discount</span>
+        <span className="text-muted-foreground">Total after {scholarshipAmount > 0 ? "scholarship and discount" : "discount"}</span>
         <span className="font-display text-lg font-bold text-primary">{formatRWF(total)}</span>
       </div>
     </Modal>
@@ -429,6 +474,7 @@ function InvoiceModal({ invoice, onClose }: { invoice: Invoice; onClose: () => v
             <tfoot className="text-sm">
               <tr className="border-t border-border"><td className="px-4 py-2 text-right text-muted-foreground">Subtotal</td><td className="px-4 py-2 text-right font-mono">{formatRWF(invoice.subtotal)}</td></tr>
               {toNum(invoice.previous_balance) > 0 && <tr><td className="px-4 py-2 text-right text-muted-foreground">Previous Balance</td><td className="px-4 py-2 text-right font-mono">{formatRWF(invoice.previous_balance)}</td></tr>}
+              {toNum(invoice.scholarship_amount) > 0 && <tr><td className="px-4 py-2 text-right text-muted-foreground">Scholarship{invoice.scholarship ? ` (${invoice.scholarship.label}${invoice.scholarship.sponsor ? ` · ${invoice.scholarship.sponsor}` : ""})` : ""}</td><td className="px-4 py-2 text-right font-mono text-success">− {formatRWF(invoice.scholarship_amount)}</td></tr>}
               {toNum(invoice.discount) > 0 && <tr><td className="px-4 py-2 text-right text-muted-foreground">Discount</td><td className="px-4 py-2 text-right font-mono text-success">− {formatRWF(invoice.discount)}</td></tr>}
               {toNum(invoice.late_charges) > 0 && <tr><td className="px-4 py-2 text-right text-muted-foreground">Late Charges</td><td className="px-4 py-2 text-right font-mono text-destructive">{formatRWF(invoice.late_charges)}</td></tr>}
               <tr className="border-t border-border bg-muted/30"><td className="px-4 py-3 text-right font-bold">Total Due</td><td className="px-4 py-3 text-right font-bold text-primary">{formatRWF(invoice.total)}</td></tr>

@@ -66,6 +66,7 @@ type ApiVisit = {
   checked_out_by?: string | null;
   notes?: string | null;
   badge_printed?: boolean | null;
+  parent_approval?: "pending" | "approved" | "rejected" | null;
   sms_sent_host?: boolean | null;
   visitor?: ApiVisitorSummary | null;
   appointment?: { id: string; purpose?: ApiVisitorPurpose | null; appointment_at?: string | null } | null;
@@ -98,6 +99,7 @@ type VisitRow = {
   visitDate: string;
   checkinTime: string;
   checkoutTime?: string;
+  parentApproval?: ApiVisit["parent_approval"];
   checkinAt?: string | null;
   checkoutAt?: string | null;
   checkinBy?: string;
@@ -338,6 +340,7 @@ export function VisitorsManagement() {
         checkinBy,
         checkoutBy,
         status: visit.checked_out_at ? "checked-out" : "on-campus",
+        parentApproval: visit.parent_approval,
         notes: visit.notes ?? undefined
       };
     });
@@ -666,7 +669,14 @@ function ActiveTab({
               <td className="px-4 py-3">{v.purpose}</td>
               <td className="px-4 py-3">{v.host}</td>
               <td className="px-4 py-3 font-mono text-xs">{v.checkinTime}</td>
-              <td className="px-4 py-3"><StatusPill status={v.status} /></td>
+              <td className="px-4 py-3">
+                <StatusPill status={v.status} />
+                {v.parentApproval && (
+                  <p className={`mt-1 text-xs font-semibold ${v.parentApproval === "approved" ? "text-emerald-600" : v.parentApproval === "rejected" ? "text-destructive" : "text-amber-600"}`}>
+                    Parent: {v.parentApproval === "pending" ? "not answered" : v.parentApproval}
+                  </p>
+                )}
+              </td>
               <td className="px-4 py-3 text-right">
                 <div className="inline-flex items-center gap-2">
                   <button onClick={() => onView(v)} className="rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-muted"><Eye className="h-3.5 w-3.5" /></button>

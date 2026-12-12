@@ -117,6 +117,9 @@ export type Invoice = {
   items: InvoiceItem[];
   subtotal: string;
   discount: string;
+  /** Deduction from the student's active scholarship, computed by the server. */
+  scholarship_amount?: string;
+  scholarship?: { id: string; label: string; sponsor: string | null } | null;
   previous_balance: string;
   late_charges: string;
   total: string;
@@ -653,6 +656,9 @@ export type FeeAssignment = {
   balance: string;
   status: "unpaid" | "partial" | "paid" | "waived" | "overdue";
   due_date: string | null;
+  /** Amount removed from the original fee by a scholarship (amount_due is already net). */
+  scholarship_amount?: string;
+  scholarship_id?: string | null;
 };
 
 export const listFeeAssignments = (
@@ -718,3 +724,89 @@ export const PAYMENT_METHODS = [
 export const paymentMethodLabel = (value?: string | null) =>
   PAYMENT_METHODS.find((m) => m.value === value)?.label ??
   (value ? value.replace(/_/g, " ") : "--");
+
+// ---------------------------------------------------------------------------
+// Scholarships (full / partial fee coverage per student)
+// ---------------------------------------------------------------------------
+
+export type ScholarshipType = "full" | "partial";
+export type ScholarshipCoverageMode = "percentage" | "fixed_amount";
+export type ScholarshipStatus = "active" | "ended" | "revoked";
+
+export type Scholarship = {
+  id: string;
+  student_id: string;
+  student_name: string;
+  student_number: string | null;
+  class_name: string | null;
+  scholarship_type: ScholarshipType;
+  coverage_mode: ScholarshipCoverageMode | null;
+  value: string;
+  label: string;
+  fee_structure_ids: string[];
+  fee_structures: { id: string; name: string }[];
+  academic_year_id: string | null;
+  academic_year: string | null;
+  term_id: string | null;
+  term: string | null;
+  sponsor: string | null;
+  reason: string | null;
+  status: ScholarshipStatus;
+  awarded_by: { id: string; name: string } | null;
+  ended_at: string | null;
+  end_reason: string | null;
+  amount_covered: string;
+  invoiced_covered: string;
+  created_at: string;
+  fee_assignments_updated?: number;
+};
+
+export type ScholarshipSummary = {
+  active: number;
+  full: number;
+  partial: number;
+  amount_covered: string;
+  invoiced_covered: string;
+};
+
+export type ScholarshipInput = {
+  student_id?: string;
+  scholarship_type: ScholarshipType;
+  coverage_mode?: ScholarshipCoverageMode | null;
+  value?: number | null;
+  fee_structure_ids?: string[];
+  academic_year_id?: string | null;
+  term_id?: string | null;
+  sponsor?: string | null;
+  reason?: string | null;
+};
+
+export const listScholarships = (
+  params: ListParams & { status?: ScholarshipStatus | "all"; scholarship_type?: ScholarshipType; student_id?: string } = {},
+) => getWithMeta<Scholarship[]>(`/fees/scholarships${query(params)}`);
+
+export const getScholarshipSummary = () => get<ScholarshipSummary>("/fees/scholarships/summary");
+
+export const createScholarship = (body: ScholarshipInput & { student_id: string }) =>
+  send<Scholarship>("/fees/scholarships", "POST", body);
+
+export const updateScholarship = (id: string, body: Partial<ScholarshipInput>) =>
+  send<Scholarship>(`/fees/scholarships/${id}`, "PATCH", body);
+
+export const endScholarship = (id: string, reason?: string) =>
+  send<Scholarship>(`/fees/scholarships/${id}/end`, "POST", { reason: reason || null });
+
+export const revokeScholarship = (id: string, reason?: string) =>
+  send<Scholarship>(`/fees/scholarships/${id}/revoke`, "POST", { reason: reason || null });
+
+export const previewInvoiceScholarship = (body: {
+  student_id: string;
+  academic_year_id?: string | null;
+  term_id?: string | null;
+  items: { amount: number; fee_structure_id?: string | null }[];
+}) =>
+  send<{ scholarship: { id: string; label: string; sponsor: string | null } | null; amount: string; per_item: string[] }>(
+    "/fees/scholarships/preview",
+    "POST",
+    body,
+  );

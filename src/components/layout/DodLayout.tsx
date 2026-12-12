@@ -17,6 +17,9 @@ import {
   BedDouble,
   Cpu,
   Bell,
+  MessageSquare,
+  ShieldAlert,
+  UserCheck,
 } from "lucide-react";
 import { clearSchoolAuth } from "@/lib/schoolAuth";
 import { cn } from "@/lib/utils";
@@ -30,6 +33,7 @@ const NAV = [
     items: [
       { to: "/dod/dashboard",           label: "Dashboard",              icon: LayoutDashboard },
       { to: "/dod/leaves",              label: "Leave Management",       icon: CalendarDays    },
+      { to: "/dod/discipline",          label: "Discipline Cases",       icon: ShieldAlert     },
       { to: "/dod/gate-exits",          label: "Gate Exits",             icon: ShieldCheck     },
       { to: "/dod/dormitories",         label: "Dormitories & Rooms",    icon: BedDouble       },
       { to: "/dod/patrons",             label: "Patrons & Matrons",      icon: Users           },
@@ -40,6 +44,7 @@ const NAV = [
     items: [
       { to: "/dod/attendance",          label: "Attendance Config",       icon: ClipboardCheck  },
       { to: "/boarding/attendance",     label: "Dormitory Attendance",    icon: ClipboardCheck  },
+      { to: "/dod/staff-attendance",    label: "Staff Attendance",        icon: UserCheck       },
     ],
   },
   {
@@ -67,6 +72,7 @@ const NAV = [
     section: "Communication",
     items: [
       { to: "/notifications",           label: "Notifications & News",    icon: Bell            },
+      { to: "/dod/chat",                label: "Parent Chat Room",        icon: MessageSquare   },
     ],
   },
 ];
